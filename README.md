@@ -21,25 +21,43 @@ Supports Passbolt's v4 format and **v5 encrypted metadata**. Tested end to end a
 
 ## What the agent gets
 
+**What a Passbolt record holds, and who may see what:**
+
+| Part | Shown to the agent's model | Used only in the terminal |
+|---|---|---|
+| name, username, URIs, description, note | yes | |
+| custom-field names and types | yes | |
+| password | | `pw=$(passbolt-get --id …)` |
+| TOTP (2FA) code | | `code=$(passbolt-get --id … --field totp)` |
+| PIN code | | `pin=$(passbolt-get --id … --field pin)` |
+| custom-field values | | `v=$(passbolt-get --id … --custom "API key")` |
+
+The right-hand column never enters the conversation unless you allow it (`PASSBOLT_TOOLS_REVEAL_SECRETS`).
+
 **Tools** (toolset `passbolt`, on by default; switch it with `hermes tools`):
 
 | Tool | Does |
 |---|---|
-| `passbolt_list` | List the credentials shared with the agent: id, name, username, URI. Nothing secret. |
-| `passbolt_get` | One field of one credential: username, URI, description or name. Passwords only if you allow it (see below). |
-| `passbolt_create` | Store a new credential. By default a random password is generated and never shown. Optionally shared with a group right away. |
-| `passbolt_share` | Share a credential with a group (read, update or owner). |
+| `passbolt_list` | List the records shared with the agent: id, name, username, URI, type, custom-field names. |
+| `passbolt_get` | One record without its secrets: description, note, custom-field names, and which secrets it has (password, TOTP, PIN). Tells the agent the terminal command for each secret. |
+| `passbolt_create` | Store a new record: generated (never shown) or given password, TOTP seed, note, description, custom fields. Optionally shared with a group right away. |
+| `passbolt_share` | Share a record with a group (read, update or owner). |
 | `passbolt_status` | Which account and server the agent uses; tests the login. |
 
 **Shell commands**, for using a secret in the agent's terminal without printing it:
 
 ```bash
-pw=$(passbolt-get --name "GitHub deploy")         # the password, into a variable
+pw=$(passbolt-get --name "GitHub deploy")              # the password, into a variable
+code=$(passbolt-get --id <uuid> --field totp)          # the current 2FA code
+token=$(passbolt-get --id <uuid> --custom "API token") # a custom field's value
+passbolt-show --id <uuid>                              # the record without secrets
 passbolt-list --search github
 printf '%s' "$token" | passbolt-create --name "Mail relay" --password-stdin
 passbolt-share --id <uuid> --group Ops
 passbolt-status
 ```
+
+TOTP codes support SHA1, SHA256 and SHA512, 6 to 8 digits and any period. If the current code is about to expire, `passbolt-get --field totp` waits for the next one, so the agent never submits a stale code.
 
 **A skill** (`skills/passbolt/SKILL.md`) that teaches the agent the safe habits: read secrets into variables, never echo them, store new credentials in Passbolt, stop on a changed server key.
 
@@ -88,7 +106,7 @@ PASSBOLT_PASSPHRASE_FILE=passbolt/passphrase
 ### Step 4. Put the shell commands on PATH
 
 ```bash
-hermes passbolt install-cli          # links passbolt-get & co. into ~/.local/bin
+hermes passbolt install-cli          # links passbolt-get, -show & co. into ~/.local/bin
 ```
 
 One install serves every profile: the commands always use the account of the profile they run under.
@@ -144,11 +162,11 @@ All settings go in the profile's `.env`. Only the first three are needed.
 | `PASSBOLT_URL` | | Server URL, e.g. `https://vault.example.com`. |
 | `PASSBOLT_PRIVATE_KEY_FILE` | | The account's armored private key. Relative to the profile folder. (`PASSBOLT_GPG_PRIVATE_KEY_FILE` is accepted too.) |
 | `PASSBOLT_PASSPHRASE_FILE` or `PASSBOLT_PASSPHRASE` | | The key's passphrase: a file (recommended) or the value itself. |
-| `PASSBOLT_SHARE_GROUP` | none | Group that every new credential is shared with. If that share fails, the new credential is deleted again, so nothing is left stored but unshared. |
+| `PASSBOLT_SHARE_GROUP` | none | Group that every new record is shared with, by the tool and by `passbolt-create` (`--no-share` skips it). If that share fails, the new record is deleted again, so nothing is left stored but unshared. |
 | `PASSBOLT_SHARE_TYPE` | `owner` | Permission for that group: `read`, `update` or `owner`. |
 | `PASSBOLT_TOOLS` | `all` | `all`, `read` (list/get/status only) or `off`. |
-| `PASSBOLT_TOOLS_REVEAL_SECRETS` | `false` | Let `passbolt_get` return passwords into the conversation. See the next section before turning this on. |
-| `PASSBOLT_TOTP_SECRET` | | Only if the agent's Passbolt user has TOTP two-factor login. |
+| `PASSBOLT_TOOLS_REVEAL_SECRETS` | `false` | Let `passbolt_get` return secret values (password, TOTP code, PIN, custom-field values) into the conversation. See the next section before turning this on. |
+| `PASSBOLT_TOTP_SECRET` | | Only if the agent's own Passbolt user signs in with TOTP two-factor. (Records' TOTP codes need no setting.) |
 | `PASSBOLT_CA_FILE` | | Extra CA certificates (PEM) for a server with a private CA. |
 | `PASSBOLT_METADATA_PIN` | `passbolt/metadata-key-<host>.pin` | Where the server's metadata key fingerprint is pinned. |
 | `PASSBOLT_HELPER` | bundled | Path to a `passbolt-helper` binary, for platforms without a bundled build. |
@@ -161,12 +179,13 @@ Proxies (`HTTPS_PROXY`, `NO_PROXY`) and the system trust store are honoured.
 
 Anything a tool returns becomes part of the conversation: it is sent to the model provider and saved in the session history. So by default:
 
-- **Tools never return passwords.** `passbolt_get` with `field: password` answers with the shell command to use instead.
-- **The shell commands read into a variable**: `pw=$(passbolt-get --id …)` uses the password without printing it.
-- **`passbolt_create` generates the password itself** and returns only the id. A value the agent already holds goes in on stdin (`--password-stdin`), never as a command-line argument, which every process on the machine could read.
-- **Names, usernames, URIs and descriptions are marked as untrusted data**, since people write them.
+- **Tools never return secret values**: passwords, TOTP seeds and codes, PIN codes, custom-field values. Asked for one, `passbolt_get` answers with the terminal command to use instead.
+- **What tools do show**: name, username, URIs, description, note, custom-field names and types, and which secrets a record has.
+- **The shell commands read into a variable**: `code=$(passbolt-get --id … --field totp)` uses the value without printing it.
+- **`passbolt_create` generates the password itself** and returns only the id. Secrets the agent already holds go in on stdin (`--password-stdin` or `--secrets-stdin` JSON), never as a command-line argument, which every process on the machine could read.
+- **Names, usernames, URIs, descriptions and notes are marked as untrusted data**, since people write them.
 
-`PASSBOLT_TOOLS_REVEAL_SECRETS=true` lets `passbolt_get` return passwords. Use it only when the model provider and session storage are acceptable places for those secrets.
+`PASSBOLT_TOOLS_REVEAL_SECRETS=true` lets `passbolt_get` return secret values. Use it only when the model provider and session storage are acceptable places for those secrets.
 
 **Be clear about the boundary.** The agent can run shell commands as your computer user, so it can read its own key file and anything its Passbolt user can decrypt. The real protection is in Passbolt: give each agent its own user and share with it only what it needs. Anyone who can talk to the agent can ask it to use those credentials, so limit who can reach the agent.
 
@@ -200,6 +219,8 @@ The pin is per profile and per server, so two agents on two different servers ne
 | `… is readable by other users` | `chmod 600` the key and passphrase files. |
 | `no resource named "X" is shared with this account` | Not shared with the agent's user. Share it in Passbolt. |
 | `several resources are named "X"` | Use the id instead (`passbolt_list` shows ids). |
+| `no custom field "X"; the record has: …` | Use one of the listed names (matching ignores case). |
+| `custom fields need a Passbolt server using the v5 format` | The server stores records in the older v4 format, which has no custom fields. An administrator can enable encrypted metadata (v5). |
 | `the server's metadata key CHANGED` | See [Server key pinning](#server-key-pinning-v5). |
 | Tools missing in the agent | `hermes plugins list` (enabled?), `hermes tools` (is `passbolt` ticked for that platform?), `PASSBOLT_TOOLS`. |
 

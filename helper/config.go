@@ -21,6 +21,8 @@ type Config struct {
 	TOTPSecret string // optional: base32 TOTP seed, for an account with TOTP MFA
 	CAFile     string // optional: extra CA bundle (PEM) for a private CA
 	PinPath    string
+	ShareGroup string // default group new resources are shared with
+	ShareType  string // its permission: read | update | owner
 	Source     string // where the account came from, for status output
 }
 
@@ -35,6 +37,8 @@ const (
 	envTOTP           = "PASSBOLT_TOTP_SECRET"
 	envCAFile         = "PASSBOLT_CA_FILE"
 	envPin            = "PASSBOLT_METADATA_PIN"
+	envShareGroup     = "PASSBOLT_SHARE_GROUP"
+	envShareType      = "PASSBOLT_SHARE_TYPE"
 	// Set by the Hermes plugin when it has already resolved the account for the
 	// profile it is serving and passes it in the environment. The helper then
 	// reads the environment only.
@@ -42,7 +46,7 @@ const (
 )
 
 var credentialKeys = []string{
-	envURL, envKeyFile, envKeyFileAlias, envPassphrase, envPassphraseFile, envTOTP, envCAFile, envPin,
+	envURL, envKeyFile, envKeyFileAlias, envPassphrase, envPassphraseFile, envTOTP, envCAFile, envPin, envShareGroup, envShareType,
 }
 
 // hermesHome is the active profile's home: HERMES_HOME (Hermes sets it for the
@@ -213,6 +217,11 @@ func buildConfig(home string, vals map[string]string, source string) (*Config, e
 	}
 
 	cfg.TOTPSecret = get(envTOTP)
+	cfg.ShareGroup = get(envShareGroup)
+	cfg.ShareType = strings.ToLower(get(envShareType))
+	if _, ok := permTypes[cfg.ShareType]; !ok {
+		cfg.ShareType = "owner"
+	}
 	if ca := get(envCAFile); ca != "" {
 		cfg.CAFile = resolvePath(home, ca)
 	}

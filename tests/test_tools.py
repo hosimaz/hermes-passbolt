@@ -44,59 +44,95 @@ def test_list(helper):
     assert helper.calls[0]["args"] == ["--json", "--search", "git"]
 
 
-def test_get_metadata_field(helper):
-    helper.replies["get"] = ("ci-bot\n", "")
-    out = call(tools.passbolt_get, id=ID, field="username")
-    assert out == {"field": "username", "value": "ci-bot", "id": ID, "note": tools._UNTRUSTED_NOTE}
-    assert helper.calls[0]["args"] == ["--id", ID, "--field", "username"]
+VIEW = {"id": ID, "name": "Mail", "username": "bot", "uris": [], "description": "d", "note": "n",
+        "type": "v5-default-with-totp", "secrets": {"password": True, "totp": True, "pin": False},
+        "custom_fields": [{"id": "c1", "name": "API key", "type": "text"}]}
 
 
-def test_get_password_is_refused_by_default(helper):
-    out = call(tools.passbolt_get, name="GitHub deploy", field="password")
-    assert "pw=$(passbolt-get --name 'GitHub deploy')" in out["error"]
-    assert helper.calls == []  # the secret was never even fetched
+def test_get_returns_the_safe_view(helper):
+    helper.replies["show"] = (json.dumps(VIEW), "")
+    out = call(tools.passbolt_get, id=ID)
+    assert helper.calls[0]["command"] == "show" and helper.calls[0]["args"] == ["--id", ID]
+    assert out["custom_fields"][0]["name"] == "API key" and out["note"] == "n"
+    assert f"passbolt-get --id {ID} --field totp" in out["note_for_you"]
 
 
-def test_get_password_when_operator_allows_it(helper, monkeypatch):
+@pytest.mark.parametrize(
+    "args, command",
+    [
+        ({"secret": "password"}, "pw=$(passbolt-get --name 'GitHub deploy')"),
+        ({"secret": "totp"}, "code=$(passbolt-get --name 'GitHub deploy' --field totp)"),
+        ({"secret": "pin"}, "pin=$(passbolt-get --name 'GitHub deploy' --field pin)"),
+        ({"custom_field": "API key"}, "value=$(passbolt-get --name 'GitHub deploy' --custom 'API key')"),
+    ],
+)
+def test_secret_values_are_refused_by_default(helper, args, command):
+    out = call(tools.passbolt_get, name="GitHub deploy", **args)
+    assert command in out["error"]
+    assert helper.calls == []  # nothing was even fetched
+
+
+def test_secret_values_when_the_operator_allows_them(helper, monkeypatch):
     monkeypatch.setenv("PASSBOLT_TOOLS_REVEAL_SECRETS", "true")
     helper.replies["get"] = ("s3cret  \n", "")
-    out = call(tools.passbolt_get, id=ID, field="password")
-    assert out["value"] == "s3cret  "
+    assert call(tools.passbolt_get, id=ID, secret="password")["value"] == "s3cret  "
+    assert helper.calls[-1]["args"] == ["--id", ID, "--field", "password"]
+    call(tools.passbolt_get, id=ID, custom_field="API key")
+    assert helper.calls[-1]["args"] == ["--id", ID, "--custom", "API key"]
 
 
 @pytest.mark.parametrize(
     "args",
-    [{}, {"id": ID, "name": "x"}, {"id": "not-a-uuid"}, {"id": ID, "field": "secret_note"}],
+    [{}, {"id": ID, "name": "x"}, {"id": "not-a-uuid"}, {"id": ID, "secret": "username"},
+     {"id": ID, "secret": "totp", "custom_field": "x"}],
 )
 def test_get_rejects_bad_arguments(helper, args):
     assert "error" in call(tools.passbolt_get, **args)
     assert helper.calls == []
 
 
+def stdin_of(helper):
+    return json.loads(helper.calls[0]["stdin"])
+
+
 def test_create_generates_by_default_and_shares_with_the_default_group(helper):
     helper.replies["create"] = (json.dumps({"id": ID, "name": "SMTP"}), "")
     out = call(tools.passbolt_create, name="SMTP", username="relay")
     args = helper.calls[0]["args"]
-    assert "--generate" in args and "--password-stdin" not in args
+    assert "--generate" in args and "--secrets-stdin" in args
     assert args[args.index("--share-group") + 1] == "Ops"
     assert args[args.index("--share-type") + 1] == "owner"
-    assert helper.calls[0]["stdin"] is None
+    assert stdin_of(helper) == {}
     assert out["id"] == ID and "not shown" in out["password"]
 
 
-def test_create_with_a_known_password_sends_it_on_stdin_only(helper):
+def test_create_sends_every_secret_on_stdin_only(helper):
     helper.replies["create"] = (json.dumps({"id": ID}), "")
-    call(tools.passbolt_create, name="SMTP", password="p@ss word")
+    call(tools.passbolt_create, name="SMTP", password="p@ss word", note="recovery codes in the safe",
+         totp="otpauth://totp/x?secret=JBSWY3DPEHPK3PXP", custom_fields={"API key": "k-1", "Port": 587})
     c = helper.calls[0]
-    assert c["stdin"] == "p@ss word"
-    assert "p@ss word" not in " ".join(c["args"])
-    assert "--password-stdin" in c["args"]
+    assert stdin_of(helper) == {"password": "p@ss word", "totp": "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP",
+                                "custom_fields": {"API key": "k-1", "Port": 587}}
+    argv = " ".join(c["args"])
+    for secret in ("p@ss word", "JBSWY3DPEHPK3PXP", "k-1", "587"):
+        assert secret not in argv
+    assert "--generate" not in c["args"]
+    assert c["args"][c["args"].index("--note") + 1] == "recovery codes in the safe"
+
+
+def test_create_totp_only(helper):
+    helper.replies["create"] = (json.dumps({"id": ID}), "")
+    call(tools.passbolt_create, name="2FA", totp="JBSWY3DPEHPK3PXP", no_password=True)
+    assert "--no-password" in helper.calls[0]["args"] and "--generate" not in helper.calls[0]["args"]
 
 
 def test_create_validates(helper):
     assert "error" in call(tools.passbolt_create)
     assert "error" in call(tools.passbolt_create, name="x", password="p", generate=True)
+    assert "error" in call(tools.passbolt_create, name="x", generate=True, no_password=True)
     assert "error" in call(tools.passbolt_create, name="x", share_type="admin")
+    assert "error" in call(tools.passbolt_create, name="x", custom_fields={"a": {"nested": 1}})
+    assert "error" in call(tools.passbolt_create, name="x", custom_fields=["a"])
     assert helper.calls == []
 
 

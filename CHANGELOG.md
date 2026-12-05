@@ -3,6 +3,30 @@
 All notable changes. Versions follow [SemVer](https://semver.org): a new tool or
 setting is a minor version, a fix is a patch.
 
+## 1.1.0
+
+- **TOTP:** records' two-factor codes are generated locally from the stored seed
+  (SHA1/SHA256/SHA512, 6-8 digits, any period; RFC 6238).
+  `passbolt-get --field totp` waits for a fresh code when the current one is
+  about to expire (`--min-validity`). New records can store a TOTP seed
+  (`otpauth://` URI or base32), with or without a password.
+- **Notes, PIN codes and custom fields** are read from every Passbolt record type
+  (v4 and v5). Custom-field values: `passbolt-get --custom NAME`; notes:
+  `--field note`; PINs: `--field pin`. New records can hold a note and custom
+  fields (v5 servers).
+- **What reaches the model:** `passbolt_get` now returns the whole record
+  without its secrets (name, username, URIs, description, note, custom-field
+  names and types, which secrets exist) and points to the terminal command for
+  each secret. Password, TOTP, PIN and custom-field values are returned only with
+  `PASSBOLT_TOOLS_REVEAL_SECRETS=true`. Its `field` argument is replaced by
+  `secret` and `custom_field`.
+- New shell command `passbolt-show`: a record without its secrets.
+- `passbolt-create --secrets-stdin` takes password, TOTP and custom-field values
+  as JSON on stdin; `--note`, `--no-password`.
+- `passbolt-create` now shares with `PASSBOLT_SHARE_GROUP` like the tool does;
+  `--no-share` skips it.
+- `passbolt_list` shows each record's type and custom-field names.
+
 ## 1.0.0
 
 First standalone release.

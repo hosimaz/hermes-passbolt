@@ -6,13 +6,15 @@
 // its command from argv[0] (or from the first argument under any other name):
 //
 //	passbolt-list    metadata of every resource shared with the account
-//	passbolt-get     ONE field of ONE resource, printed alone
+//	passbolt-show    a record without its secrets (safe to show the model)
+//	passbolt-get     ONE value of ONE resource, printed alone: password, TOTP
+//	                 code, PIN, a custom field's value, or a plain field
 //	passbolt-create  create a resource (password from stdin or generated)
 //	passbolt-share   share a resource with a group
 //	passbolt-status  show which account the active profile uses; test the login
 //
 // The account is the active Hermes profile's (see config.go). Secrets never go
-// on the command line and are never printed except by `get --field password`.
+// on the command line and are printed only by `get`, one value at a time.
 package main
 
 import (
@@ -31,6 +33,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/passbolt/go-passbolt/api"
 	"github.com/passbolt/go-passbolt/helper"
 )
@@ -43,17 +47,27 @@ const timeout = 2 * time.Minute
 // Passbolt permission type codes.
 var permTypes = map[string]int{"read": 1, "update": 7, "owner": 15}
 
-var fields = map[string]bool{"password": true, "username": true, "uri": true, "description": true, "name": true}
+var fields = map[string]bool{"password": true, "totp": true, "pin": true, "username": true, "uri": true, "description": true, "note": true, "name": true}
 
 var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 const usage = `passbolt-helper — Passbolt for Hermes Agent (one account per Hermes profile)
 
   passbolt-list   [--search TEXT] [--json]
-  passbolt-get    (--name NAME | --id UUID) [--field password|username|uri|description|name]
-  passbolt-create --name NAME [--username U] [--uri URL] [--description D]
-                  (--password-stdin | --generate [--length N])
-                  [--share-group G [--share-type read|update|owner]] [--json]
+  passbolt-show   (--name NAME | --id UUID)
+        Everything that may be shown: name, username, URIs, description, note,
+        custom-field names and which secrets exist. Never a secret value.
+  passbolt-get    (--name NAME | --id UUID)
+                  [--field password|totp|pin|username|uri|description|note|name]
+                  [--custom FIELD-NAME] [--min-validity SECONDS]
+        Prints ONE value: the password (default), the current TOTP code, the
+        PIN, a custom field's value (--custom), or a plain field.
+  passbolt-create --name NAME [--username U] [--uri URL] [--description D] [--note N]
+                  (--password-stdin | --secrets-stdin | --generate | --no-password) [--length N]
+                  [--share-group G | --no-share] [--share-type read|update|owner] [--json]
+        Shared with PASSBOLT_SHARE_GROUP unless --share-group or --no-share says otherwise.
+        --secrets-stdin reads {"password": "...", "totp": "otpauth://... or base32",
+        "custom_fields": {"name": "value"}} from stdin.
   passbolt-share  --id UUID --group NAME-OR-UUID [--type read|update|owner] [--json]
   passbolt-status [--offline] [--json]
   passbolt-helper version
@@ -93,6 +107,8 @@ func runCommand(cmd string, args []string) (err error) {
 		err = runList(args)
 	case "get":
 		err = runGet(args)
+	case "show":
+		err = runShow(args)
 	case "create":
 		err = runCreate(args)
 	case "share":
@@ -108,7 +124,7 @@ func runCommand(cmd string, args []string) (err error) {
 	return err
 }
 
-var commands = map[string]bool{"list": true, "get": true, "create": true, "share": true, "status": true, "version": true}
+var commands = map[string]bool{"show": true, "list": true, "get": true, "create": true, "share": true, "status": true, "version": true}
 
 func command() (string, []string) {
 	if c := strings.TrimPrefix(filepath.Base(os.Args[0]), "passbolt-"); commands[c] {
@@ -156,11 +172,13 @@ func printJSON(v any) error {
 // ── list ────────────────────────────────────────────────────────────────────
 
 type entry struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Username string `json:"username"`
-	URI      string `json:"uri"`
-	FolderID string `json:"folder_id,omitempty"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Username     string   `json:"username"`
+	URI          string   `json:"uri"`
+	Type         string   `json:"type"`
+	FolderID     string   `json:"folder_id,omitempty"`
+	CustomFields []string `json:"custom_fields,omitempty"`
 }
 
 func runList(args []string) error {
@@ -196,7 +214,7 @@ func runList(args []string) error {
 }
 
 // listEntries returns the metadata of every resource the account can see.
-// Nothing secret is decrypted: on v5 servers only the metadata is.
+// No secret is decrypted.
 func listEntries(ctx context.Context, c *api.Client) ([]entry, error) {
 	resources, err := c.GetResources(ctx, &api.GetResourcesOptions{})
 	if err != nil {
@@ -210,12 +228,21 @@ func listEntries(ctx context.Context, c *api.Client) ([]entry, error) {
 			failed++
 			continue
 		}
-		folder, name, username, uri, _, _, err := helper.GetResourceFromDataWithOptions(c, r, api.Secret{}, *rt, false)
+		rec, err := recordFrom(c, r, api.Secret{}, *rt, false)
 		if err != nil {
 			failed++
 			continue
 		}
-		out = append(out, entry{ID: r.ID, Name: name, Username: username, URI: uri, FolderID: folder})
+		e := entry{ID: rec.ID, Name: rec.Name, Username: rec.Username, Type: rec.Type, FolderID: rec.FolderID}
+		if len(rec.URIs) > 0 {
+			e.URI = rec.URIs[0]
+		}
+		for _, cf := range rec.CustomFields {
+			if cf.Name != "" { // names kept in the secret are only known after decryption
+				e.CustomFields = append(e.CustomFields, cf.Name)
+			}
+		}
+		out = append(out, e)
 	}
 	if failed > 0 {
 		fmt.Fprintf(os.Stderr, "passbolt: %d resource(s) could not be read and were skipped\n", failed)
@@ -261,26 +288,87 @@ func resolveByName(entries []entry, name string) (string, error) {
 	}
 }
 
+// resolveTarget turns --id / --name into a resource id.
+func resolveTarget(ctx context.Context, c *api.Client, id, name string) (string, error) {
+	if id = strings.TrimSpace(id); id != "" {
+		return id, nil
+	}
+	entries, err := listEntries(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	return resolveByName(entries, name)
+}
+
+func checkTarget(id, name string) error {
+	if (name == "") == (strings.TrimSpace(id) == "") {
+		return usageError{"give exactly one of --name or --id"}
+	}
+	if id != "" && !uuidRE.MatchString(strings.TrimSpace(id)) {
+		return usageError{"--id must be a UUID"}
+	}
+	return nil
+}
+
+// ── show ────────────────────────────────────────────────────────────────────
+
+// runShow prints everything about a record that may enter the conversation:
+// no password, TOTP, PIN or custom-field value.
+func runShow(args []string) error {
+	fs := flag.NewFlagSet("passbolt-show", flag.ContinueOnError)
+	name := fs.String("name", "", "resource name (exact)")
+	id := fs.String("id", "", "resource UUID")
+	retrust := fs.Bool("retrust", false, "accept a changed server metadata key and re-pin it")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if err := checkTarget(*id, *name); err != nil {
+		return err
+	}
+	ctx, cancel, c, err := session(*retrust)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	defer c.Logout(ctx)
+	rid, err := resolveTarget(ctx, c, *id, *name)
+	if err != nil {
+		return err
+	}
+	rec, err := loadRecord(ctx, c, rid, true)
+	if err != nil {
+		return err
+	}
+	return printJSON(rec.View())
+}
+
 // ── get ─────────────────────────────────────────────────────────────────────
 
 func runGet(args []string) error {
 	fs := flag.NewFlagSet("passbolt-get", flag.ContinueOnError)
 	name := fs.String("name", "", "resource name (exact)")
 	id := fs.String("id", "", "resource UUID")
-	field := fs.String("field", "password", "password | username | uri | description | name")
+	field := fs.String("field", "password", "password | totp | pin | username | uri | description | note | name")
+	custom := fs.String("custom", "", "the value of the custom field with this name (or id)")
+	minValid := fs.Int("min-validity", 5, "totp: if the current code expires within N seconds, wait for the next one")
 	retrust := fs.Bool("retrust", false, "accept a changed server metadata key and re-pin it")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if (*name == "") == (*id == "") {
-		return usageError{"give exactly one of --name or --id"}
+	if err := checkTarget(*id, *name); err != nil {
+		return err
 	}
 	f := strings.ToLower(strings.TrimSpace(*field))
-	if !fields[f] {
-		return usageError{"--field must be one of password, username, uri, description, name"}
+	fieldSet := false
+	fs.Visit(func(fl *flag.Flag) { fieldSet = fieldSet || fl.Name == "field" })
+	if *custom != "" && fieldSet {
+		return usageError{"give --field or --custom, not both"}
 	}
-	if *id != "" && !uuidRE.MatchString(strings.TrimSpace(*id)) {
-		return usageError{"--id must be a UUID"}
+	if *custom == "" && !fields[f] {
+		return usageError{"--field must be one of password, totp, pin, username, uri, description, note, name"}
+	}
+	if *minValid < 0 || *minValid > 60 {
+		return usageError{"--min-validity must be 0 to 60 seconds"}
 	}
 
 	ctx, cancel, c, err := session(*retrust)
@@ -289,18 +377,16 @@ func runGet(args []string) error {
 	}
 	defer cancel()
 	defer c.Logout(ctx)
-
-	rid := strings.TrimSpace(*id)
-	if rid == "" {
-		entries, err := listEntries(ctx, c)
-		if err != nil {
-			return err
-		}
-		if rid, err = resolveByName(entries, *name); err != nil {
-			return err
-		}
+	rid, err := resolveTarget(ctx, c, *id, *name)
+	if err != nil {
+		return err
 	}
-	val, err := getField(ctx, c, rid, f)
+	needSecret := *custom != "" || secretFields[f]
+	rec, err := loadRecord(ctx, c, rid, needSecret)
+	if err != nil {
+		return err
+	}
+	val, err := recordValue(rec, f, *custom, *minValid, time.Now, time.Sleep)
 	if err != nil {
 		return err
 	}
@@ -308,60 +394,81 @@ func runGet(args []string) error {
 	return nil
 }
 
-// getField decrypts the resource's secret only when the field needs it.
-func getField(ctx context.Context, c *api.Client, id, field string) (string, error) {
-	r, err := c.GetResource(ctx, id)
-	if err != nil {
-		return "", fmt.Errorf("resource %s not found or not shared with this account: %w", id, err)
-	}
-	rt, err := c.GetResourceTypeCached(ctx, r.ResourceTypeID)
-	if err != nil {
-		return "", fmt.Errorf("getting the resource type: %w", err)
-	}
-	_, name, username, uri, _, description, err := helper.GetResourceFromDataWithOptions(c, *r, api.Secret{}, *rt, false)
-	if err != nil {
-		return "", fmt.Errorf("reading the resource: %w", err)
+// Fields that live (at least partly) in the encrypted secret.
+var secretFields = map[string]bool{"password": true, "totp": true, "pin": true, "note": true, "description": true}
+
+func recordValue(rec *Record, field, custom string, minValid int, now func() time.Time, sleep func(time.Duration)) (string, error) {
+	if custom != "" {
+		cf, err := rec.customField(custom)
+		if err != nil {
+			return "", err
+		}
+		return scalar(cf.Value), nil
 	}
 	switch field {
 	case "name":
-		return name, nil
+		return rec.Name, nil
 	case "username":
-		return username, nil
+		return rec.Username, nil
 	case "uri":
-		return uri, nil
-	case "description":
-		if description != "" {
-			return description, nil
+		if len(rec.URIs) == 0 {
+			return "", nil
 		}
+		return rec.URIs[0], nil
+	case "description":
+		return rec.Description, nil
+	case "note":
+		return rec.Note, nil
+	case "pin":
+		if rec.PIN == "" {
+			return "", errors.New("the record has no PIN code")
+		}
+		return rec.PIN, nil
+	case "totp":
+		if rec.TOTP == nil {
+			return "", errors.New("the record has no TOTP")
+		}
+		code, left, err := rec.TOTP.Code(now())
+		if err != nil {
+			return "", err
+		}
+		if left < minValid {
+			sleep(time.Duration(left)*time.Second + 200*time.Millisecond)
+			code, _, err = rec.TOTP.Code(now())
+		}
+		return code, err
+	default: // password
+		if !rec.HasPassword {
+			return "", fmt.Errorf("the record has no password (type %s)", rec.Type)
+		}
+		return rec.Password, nil
 	}
-	// password, or a description kept inside the secret.
-	secret, err := c.GetSecret(ctx, id)
-	if err != nil {
-		return "", fmt.Errorf("getting the secret: %w", err)
-	}
-	_, _, _, _, password, description, err := helper.GetResourceFromDataWithOptions(c, *r, *secret, *rt, true)
-	if err != nil {
-		return "", fmt.Errorf("decrypting the secret: %w", err)
-	}
-	if field == "password" {
-		return password, nil
-	}
-	return description, nil
 }
 
 // ── create ──────────────────────────────────────────────────────────────────
+
+// secretInput is what --secrets-stdin reads: every secret part of a new record.
+type secretInput struct {
+	Password     *string        `json:"password"`
+	TOTP         string         `json:"totp"` // otpauth://totp/… URI or base32 secret
+	CustomFields map[string]any `json:"custom_fields"`
+}
 
 func runCreate(args []string) error {
 	fs := flag.NewFlagSet("passbolt-create", flag.ContinueOnError)
 	name := fs.String("name", "", "resource name (required)")
 	username := fs.String("username", "", "login / username")
 	uri := fs.String("uri", "", "service URL")
-	description := fs.String("description", "", "description")
+	description := fs.String("description", "", "description (not encrypted on v4 servers; visible to everyone it is shared with)")
+	note := fs.String("note", "", "note, stored in the encrypted secret")
 	stdinPw := fs.Bool("password-stdin", false, "read the password from stdin")
+	secretsStdin := fs.Bool("secrets-stdin", false, `read JSON from stdin: {"password": "...", "totp": "otpauth://... or base32", "custom_fields": {"name": "value"}}`)
 	generate := fs.Bool("generate", false, "generate a random password (never printed)")
+	noPassword := fs.Bool("no-password", false, "store no password (a TOTP-only, note-only or custom-fields-only record)")
 	length := fs.Int("length", 32, "length of a generated password (16-128)")
-	shareGroup := fs.String("share-group", "", "group name or UUID to share the new resource with")
-	shareType := fs.String("share-type", "owner", "permission for --share-group: read | update | owner")
+	shareGroup := fs.String("share-group", "", "group name or UUID to share the new resource with (default PASSBOLT_SHARE_GROUP)")
+	shareType := fs.String("share-type", "", "permission for the share group: read | update | owner (default PASSBOLT_SHARE_TYPE, else owner)")
+	noShare := fs.Bool("no-share", false, "do not share with the default group")
 	asJSON := fs.Bool("json", false, "print JSON")
 	retrust := fs.Bool("retrust", false, "accept a changed server metadata key and re-pin it")
 	if err := parseFlags(fs, args); err != nil {
@@ -370,44 +477,104 @@ func runCreate(args []string) error {
 	if strings.TrimSpace(*name) == "" {
 		return usageError{"--name is required"}
 	}
-	if *stdinPw == *generate {
-		return usageError{"give exactly one of --password-stdin or --generate (a password is never taken from the command line)"}
+	if *stdinPw && *secretsStdin {
+		return usageError{"give --password-stdin or --secrets-stdin, not both"}
 	}
-	perm, ok := permTypes[strings.ToLower(*shareType)]
-	if !ok {
-		return usageError{fmt.Sprintf("--share-type must be read, update or owner (got %q)", *shareType)}
+	if *noShare && *shareGroup != "" {
+		return usageError{"give --share-group or --no-share, not both"}
+	}
+	if *shareType != "" {
+		if _, ok := permTypes[strings.ToLower(*shareType)]; !ok {
+			return usageError{fmt.Sprintf("--share-type must be read, update or owner (got %q)", *shareType)}
+		}
 	}
 
-	var password string
-	var err error
+	in := secretInput{}
+	switch {
+	case *stdinPw:
+		pw, err := readSecret(os.Stdin)
+		if err != nil {
+			return fmt.Errorf("reading the password from stdin: %w", err)
+		}
+		if pw == "" {
+			return errors.New("empty password on stdin")
+		}
+		in.Password = &pw
+	case *secretsStdin:
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+		if err != nil {
+			return fmt.Errorf("reading stdin: %w", err)
+		}
+		dec := json.NewDecoder(strings.NewReader(string(raw)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			return usageError{"--secrets-stdin: stdin must be a JSON object with password, totp and/or custom_fields"}
+		}
+	}
+	switch {
+	case in.Password != nil && *generate:
+		return usageError{"a password was given on stdin; drop --generate"}
+	case in.Password != nil && *noPassword:
+		return usageError{"a password was given on stdin; drop --no-password"}
+	case *generate && *noPassword:
+		return usageError{"give --generate or --no-password, not both"}
+	case in.Password == nil && !*generate && !*noPassword:
+		return usageError{"no password: use --password-stdin, --generate, --no-password, or put \"password\" in --secrets-stdin"}
+	}
 	if *generate {
 		if *length < 16 || *length > 128 {
 			return usageError{"--length must be between 16 and 128"}
 		}
-		if password, err = generatePassword(*length); err != nil {
+		pw, err := generatePassword(*length)
+		if err != nil {
 			return err
 		}
-	} else {
-		if password, err = readSecret(os.Stdin); err != nil {
-			return fmt.Errorf("reading the password from stdin: %w", err)
+		in.Password = &pw
+	}
+	var totp *TOTP
+	if strings.TrimSpace(in.TOTP) != "" {
+		t, err := parseTOTP(in.TOTP)
+		if err != nil {
+			return fmt.Errorf("totp: %w", err)
 		}
-		if password == "" {
-			return errors.New("empty password on stdin")
-		}
+		totp = &t
 	}
 
-	ctx, cancel, c, err := session(*retrust)
+	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
+	group := strings.TrimSpace(*shareGroup)
+	if group == "" && !*noShare {
+		group = cfg.ShareGroup
+	}
+	st := strings.ToLower(*shareType)
+	if st == "" {
+		st = cfg.ShareType
+	}
+	perm := permTypes[st]
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	c, err := login(ctx, cfg, *retrust)
+	if err != nil {
+		return err
+	}
 	defer c.Logout(ctx)
 
-	id, err := helper.CreateResource(ctx, c, "", *name, *username, *uri, password, *description)
+	v5 := c.MetadataTypeSettings().DefaultResourceType == api.PassboltAPIVersionTypeV5
+	spec := newRecordSpec{
+		Name: *name, Username: *username, URI: *uri, Description: *description, Note: *note,
+		Password: in.Password, TOTP: totp, CustomFields: in.CustomFields,
+	}
+	slug, meta, sec, err := spec.build(v5)
+	if err != nil {
+		return err
+	}
+	id, err := helper.CreateResourceGeneric(ctx, c, slug, "", meta, sec)
 	if err != nil {
 		return fmt.Errorf("creating the resource: %w", err)
 	}
-	group := strings.TrimSpace(*shareGroup)
 	if group != "" {
 		if err := shareWithGroup(ctx, c, id, group, perm); err != nil {
 			// Never leave a credential stored but unshared: undo the create.
@@ -418,10 +585,130 @@ func runCreate(args []string) error {
 		}
 	}
 	if *asJSON {
-		return printJSON(map[string]any{"id": id, "name": *name, "shared_with_group": group, "generated": *generate})
+		names := make([]string, 0, len(spec.CustomFields))
+		for k := range spec.CustomFields {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		return printJSON(map[string]any{
+			"id": id, "name": *name, "type": slug, "shared_with_group": group, "generated": *generate,
+			"has_password": in.Password != nil, "has_totp": totp != nil, "custom_fields": names,
+		})
 	}
 	fmt.Println(id)
 	return nil
+}
+
+type newRecordSpec struct {
+	Name, Username, URI, Description, Note string
+	Password                               *string
+	TOTP                                   *TOTP
+	CustomFields                           map[string]any
+}
+
+// build picks the Passbolt resource type for what the record holds and lays
+// out its metadata and secret maps.
+func (s newRecordSpec) build(v5 bool) (string, map[string]any, map[string]any, error) {
+	hasPw, hasTOTP, hasCF := s.Password != nil, s.TOTP != nil, len(s.CustomFields) > 0
+	hasNote := s.Note != ""
+	if !hasPw && !hasTOTP && !hasCF && !hasNote {
+		return "", nil, nil, usageError{"the record would hold nothing secret: give a password, TOTP, note or custom fields"}
+	}
+	meta := map[string]any{"name": s.Name}
+	if s.Username != "" {
+		meta["username"] = s.Username
+	}
+	if s.URI != "" {
+		meta["uri"] = s.URI
+	}
+	sec := map[string]any{}
+	if hasPw {
+		sec["password"] = *s.Password
+	}
+	if hasTOTP {
+		sec["totp"] = s.TOTP.toSecretMap()
+	}
+
+	var slug string
+	if v5 {
+		switch {
+		case hasTOTP && hasPw:
+			slug = "v5-default-with-totp"
+		case hasTOTP:
+			if hasCF || hasNote {
+				return "", nil, nil, usageError{"a record with a TOTP but no password cannot hold notes or custom fields; add a password (--generate)"}
+			}
+			slug = "v5-totp-standalone"
+		case hasPw:
+			slug = "v5-default"
+		case hasCF:
+			slug = "v5-custom-fields"
+		default:
+			slug = "v5-note"
+		}
+		if s.Description != "" {
+			meta["description"] = s.Description
+		}
+		if hasNote {
+			sec["description"] = s.Note
+		}
+		if hasCF {
+			mcf, scf := customFieldMaps(s.CustomFields)
+			meta["custom_fields"], sec["custom_fields"] = mcf, scf
+		}
+		return slug, meta, sec, nil
+	}
+
+	// v4 formats: no custom fields, and one (encrypted) description.
+	if hasCF {
+		return "", nil, nil, errors.New("custom fields need a Passbolt server using the v5 format (encrypted metadata)")
+	}
+	if s.Description != "" && hasNote {
+		return "", nil, nil, errors.New("this server uses the v4 format, which has one description: give --description or --note, not both")
+	}
+	desc := s.Note + s.Description
+	switch {
+	case hasTOTP && hasPw:
+		slug = "password-description-totp"
+	case hasTOTP:
+		if desc != "" {
+			return "", nil, nil, errors.New("on a v4-format server a TOTP-only record cannot hold a description")
+		}
+		slug = "totp"
+	case hasPw:
+		slug = "password-and-description"
+	default:
+		return "", nil, nil, errors.New("on a v4-format server a record needs a password or a TOTP")
+	}
+	if desc != "" {
+		sec["description"] = desc
+	}
+	return slug, meta, sec, nil
+}
+
+// customFieldMaps keeps each field's name in the metadata and its value in the
+// encrypted secret, as the Passbolt web extension does.
+func customFieldMaps(fields map[string]any) ([]any, []any) {
+	names := make([]string, 0, len(fields))
+	for k := range fields {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	var meta, sec []any
+	for _, n := range names {
+		v := fields[n]
+		typ := "text"
+		switch v.(type) {
+		case bool:
+			typ = "boolean"
+		case float64, int:
+			typ = "number"
+		}
+		id := uuid.NewString()
+		meta = append(meta, map[string]any{"id": id, "type": typ, "metadata_key": n})
+		sec = append(sec, map[string]any{"id": id, "type": typ, "secret_value": v})
+	}
+	return meta, sec
 }
 
 const (

@@ -1,12 +1,12 @@
 name: passbolt
 label: Passbolt
 kind: standalone
-version: 1.0.0
+version: 1.1.0
 description: >
   Passbolt for Hermes Agent: each profile gets its own Passbolt account, with
-  tools to list, read, create and share credentials, shell commands that keep
-  secret values out of the conversation, and support for Passbolt v5 encrypted
-  metadata.
+  tools to list, read, create and share records (passwords, TOTP codes, PINs,
+  notes, custom fields), shell commands that keep secret values out of the
+  conversation, and support for Passbolt v5 encrypted metadata.
 author: Hossein Mazrooei
 provides_tools:
   - passbolt_list
@@ -36,7 +36,7 @@ optional_env:
     password: true
     secret: true
   - name: PASSBOLT_SHARE_GROUP
-    description: "Group that new credentials are shared with (name or UUID). Empty: not shared."
+    description: "Group that new records are shared with (name or UUID), by the tool and passbolt-create. Empty: not shared."
     prompt: "Default share group"
     password: false
   - name: PASSBOLT_SHARE_TYPE
@@ -48,11 +48,11 @@ optional_env:
     prompt: "Agent tools (all/read/off)"
     password: false
   - name: PASSBOLT_TOOLS_REVEAL_SECRETS
-    description: "Let passbolt_get return passwords into the conversation (default false)."
-    prompt: "Reveal passwords to tools? (true/false)"
+    description: "Let passbolt_get return secret values (password, TOTP code, PIN, custom-field values) into the conversation (default false)."
+    prompt: "Reveal secret values to tools? (true/false)"
     password: false
   - name: PASSBOLT_TOTP_SECRET
-    description: "TOTP seed, only if the agent's Passbolt user has TOTP MFA enabled."
+    description: "TOTP seed for the agent's OWN Passbolt login, only if that user has TOTP MFA. Records' TOTP codes need no setting."
     prompt: "TOTP secret"
     password: true
     secret: true

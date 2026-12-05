@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 SKILL_PATH = PLUGIN_DIR / "skills" / "passbolt" / "SKILL.md"
-CLI_NAMES = ("passbolt-get", "passbolt-list", "passbolt-create", "passbolt-share", "passbolt-status")
+CLI_NAMES = ("passbolt-get", "passbolt-show", "passbolt-list", "passbolt-create", "passbolt-share", "passbolt-status")
 
 
 # --------------------------------------------------------------------------- #
@@ -96,7 +96,7 @@ def register_cli(parser: argparse.ArgumentParser) -> None:
     st.add_argument("--retrust", action="store_true",
                     help="Accept a CHANGED server metadata key (only after confirming the rotation)")
     sub.add_parser("setup", help="Configure this profile's Passbolt account")
-    ic = sub.add_parser("install-cli", help="Put passbolt-get/-list/-create/-share/-status on PATH")
+    ic = sub.add_parser("install-cli", help="Put passbolt-get/-show/-list/-create/-share/-status on PATH")
     ic.add_argument("--bin-dir", default=str(Path.home() / ".local" / "bin"))
 
 

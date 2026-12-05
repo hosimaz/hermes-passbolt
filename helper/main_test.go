@@ -275,3 +275,23 @@ func TestCommandFromArgv0(t *testing.T) {
 		t.Fatalf("unknown command dispatched as %q", c)
 	}
 }
+
+func TestConfigShareDefaults(t *testing.T) {
+	home := t.TempDir()
+	keyPath := filepath.Join(home, "k")
+	os.WriteFile(keyPath, []byte(fakeKey), 0o600)
+	base := map[string]string{envURL: "https://x.example.com", envKeyFile: keyPath, envPassphrase: "x"}
+	cfg, err := buildConfig(home, base, "test")
+	if err != nil || cfg.ShareGroup != "" || cfg.ShareType != "owner" {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	base[envShareGroup], base[envShareType] = "Ops", "READ"
+	cfg, _ = buildConfig(home, base, "test")
+	if cfg.ShareGroup != "Ops" || cfg.ShareType != "read" {
+		t.Fatalf("%+v", cfg)
+	}
+	base[envShareType] = "admin"
+	if cfg, _ = buildConfig(home, base, "test"); cfg.ShareType != "owner" {
+		t.Fatalf("bad share type kept: %q", cfg.ShareType)
+	}
+}
