@@ -291,8 +291,8 @@ def passbolt_status(args: Dict[str, Any], **_: Any) -> str:
     if acct.share_group:
         data["default_share_group"] = acct.share_group
     if env_scrub.covered() is False:
-        data["warnings"] = ["the Passbolt secrets could not be hidden from the agent's shell in this Hermes "
-                            "version or isolation mode: commands the agent runs may see them"]
+        data["warnings"] = [f"the Passbolt secrets are not hidden from the agent's shell ({env_scrub.reason()}): "
+                            "commands the agent runs may see them"]
     return _json(data)
 
 
