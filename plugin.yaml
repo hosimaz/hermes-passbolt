@@ -1,0 +1,66 @@
+name: passbolt
+label: Passbolt
+kind: standalone
+version: 1.0.0
+description: >
+  Passbolt for Hermes Agent: each profile gets its own Passbolt account, with
+  tools to list, read, create and share credentials, shell commands that keep
+  secret values out of the conversation, and support for Passbolt v5 encrypted
+  metadata.
+author: Hossein Mazrooei
+provides_tools:
+  - passbolt_list
+  - passbolt_get
+  - passbolt_status
+  - passbolt_create
+  - passbolt_share
+# Nothing is required at install time: run `hermes passbolt setup` (once per
+# profile), which also stores the key and passphrase safely. All settings are
+# per profile, in that profile's .env.
+optional_env:
+  - name: PASSBOLT_URL
+    description: "Passbolt server URL, e.g. https://vault.example.com"
+    prompt: "Passbolt URL"
+    password: false
+  - name: PASSBOLT_PRIVATE_KEY_FILE
+    description: "Armored private key of the agent's Passbolt user; a relative path is relative to the profile's home."
+    prompt: "Private key file"
+    password: false
+  - name: PASSBOLT_PASSPHRASE_FILE
+    description: "File holding the private key's passphrase (relative to the profile's home). Either this or PASSBOLT_PASSPHRASE."
+    prompt: "Passphrase file"
+    password: false
+  - name: PASSBOLT_PASSPHRASE
+    description: "The private key's passphrase. Either this or PASSBOLT_PASSPHRASE_FILE."
+    prompt: "Passphrase"
+    password: true
+    secret: true
+  - name: PASSBOLT_SHARE_GROUP
+    description: "Group that new credentials are shared with (name or UUID). Empty: not shared."
+    prompt: "Default share group"
+    password: false
+  - name: PASSBOLT_SHARE_TYPE
+    description: "Permission for that group: read | update | owner (default owner)."
+    prompt: "Default share permission"
+    password: false
+  - name: PASSBOLT_TOOLS
+    description: "Agent tools: all (default) | read | off."
+    prompt: "Agent tools (all/read/off)"
+    password: false
+  - name: PASSBOLT_TOOLS_REVEAL_SECRETS
+    description: "Let passbolt_get return passwords into the conversation (default false)."
+    prompt: "Reveal passwords to tools? (true/false)"
+    password: false
+  - name: PASSBOLT_TOTP_SECRET
+    description: "TOTP seed, only if the agent's Passbolt user has TOTP MFA enabled."
+    prompt: "TOTP secret"
+    password: true
+    secret: true
+  - name: PASSBOLT_CA_FILE
+    description: "Extra CA certificates (PEM) for a server behind a private CA."
+    prompt: "CA file"
+    password: false
+  - name: PASSBOLT_METADATA_PIN
+    description: "Where the server's metadata key fingerprint is pinned (default <profile>/passbolt/metadata-key-<host>.pin)."
+    prompt: "Metadata key pin file"
+    password: false

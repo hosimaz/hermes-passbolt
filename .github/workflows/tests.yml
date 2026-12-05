@@ -1,0 +1,46 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest
+
+  helper:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          # The exact release the bundled binaries are built with (the
+          # toolchain line in helper/go.mod); another release changes the bytes.
+          go-version: "1.26.6"
+          cache-dependency-path: helper/go.sum
+      - name: go vet and test
+        working-directory: helper
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test ./...
+      - name: bundled binaries match the source
+        run: |
+          cp bin/SHA256SUMS /tmp/committed.sums
+          scripts/build.sh
+          diff /tmp/committed.sums bin/SHA256SUMS
