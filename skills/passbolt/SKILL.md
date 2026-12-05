@@ -1,7 +1,7 @@
 ---
 name: passbolt
 description: Read and store credentials in Passbolt (passwords, TOTP 2FA codes, PINs, notes, custom fields such as API keys) without leaking them. Use whenever a task needs a secret or a 2FA code you do not already have, or produces one that must be kept. You see only what is shared with your own Passbolt account.
-version: 1.1.0
+version: 2.0.0
 platforms: [linux, macos]
 metadata:
   hermes:
@@ -20,10 +20,10 @@ A Passbolt record can hold:
 |---|---|---|
 | name, username, URIs, description, note | yes | |
 | custom-field **names** and types | yes | |
-| password | | `pw=$(passbolt-get --id <id>)` |
-| TOTP (2FA) code | | `code=$(passbolt-get --id <id> --field totp)` |
-| PIN code | | `pin=$(passbolt-get --id <id> --field pin)` |
-| custom-field **values** | | `v=$(passbolt-get --id <id> --custom "API key")` |
+| password | | `pw=$(hermes passbolt get --id <id>)` |
+| TOTP (2FA) code | | `code=$(hermes passbolt get --id <id> --field totp)` |
+| PIN code | | `pin=$(hermes passbolt get --id <id> --field pin)` |
+| custom-field **values** | | `v=$(hermes passbolt get --id <id> --custom "API key")` |
 
 Two ways in:
 
@@ -31,9 +31,9 @@ Two ways in:
   `passbolt_share`, `passbolt_status`) for finding, describing, storing and
   sharing records. Their results enter the conversation, so they never return
   the right-hand column.
-- **Shell commands** (`passbolt-get`, `passbolt-show`, `passbolt-list`,
-  `passbolt-create`, `passbolt-share`, `passbolt-status`) for using a secret:
-  they put the value into a variable, where it stays out of the conversation.
+- **Shell commands** (`hermes passbolt get`, `show`, `list`, `create`, `share`,
+  `status`) for using a secret: they put the value into a variable, where it
+  stays out of the conversation.
 
 Both use your profile's account automatically. There is no login step.
 
@@ -43,24 +43,29 @@ Both use your profile's account automatically. There is no login step.
 custom-field names. `passbolt_get` with an `id` shows the whole record without
 its secrets: description, note, custom-field names, and which secrets it holds
 (`"secrets": {"password": true, "totp": true, "pin": false}`). In the shell:
-`passbolt-list --search github`, `passbolt-show --id <uuid>`.
+`hermes passbolt list --search github`, `hermes passbolt show --id <uuid>`.
 
 ## Use a secret
 
 Read it into a variable and use it in the same command. Never print it.
 
 ```bash
-pw=$(passbolt-get --name "GitHub deploy")                # password (default)
-user=$(passbolt-get --id <uuid> --field username)
-token=$(passbolt-get --id <uuid> --custom "API token")   # a custom field's value
-curl -fsS -H "Authorization: Bearer $token" https://api.example.com/...
+pw=$(hermes passbolt get --name "GitHub deploy")              # password (default)
+user=$(hermes passbolt get --id <uuid> --field username)
+token=$(hermes passbolt get --id <uuid> --custom "API token")  # a custom field's value
+printf '%s' "$pw" | docker login registry.example.com -u "$user" --password-stdin
 ```
+
+Hand a secret to the program that needs it the way that program reads secrets
+safely: its `--password-stdin` (or similar) option, a config file you write
+with mode 600 and delete afterwards, or its own credential helper. Avoid
+putting it in a command's arguments, which other processes can read.
 
 **Two-factor (TOTP) codes.** When a login asks for a 2FA code and the record has
 a TOTP, generate the current code right before you submit it:
 
 ```bash
-code=$(passbolt-get --id <uuid> --field totp)
+code=$(hermes passbolt get --id <uuid> --field totp)
 ```
 
 If the code would expire within 5 seconds the command waits for the next one,
@@ -68,7 +73,7 @@ so it is always fresh (`--min-validity N` changes the margin). Codes are
 single-use on many services: if a login fails, get a new code rather than
 retrying the old one.
 
-If two records share a name, `passbolt-get` refuses and lists their ids; use
+If two records share a name, `hermes passbolt get` refuses and lists their ids; use
 `--id`. Custom fields are matched by name (case-insensitive) or id.
 
 ## Store a new record
@@ -88,14 +93,14 @@ password when you can.
 # build the JSON with jq so quotes in a value cannot break it
 jq -n --arg pw "$pw" --arg totp "$otpauth_uri" --arg token "$token" \
    '{password: $pw, totp: $totp, custom_fields: {"API token": $token}}' \
-  | passbolt-create --name "Mail relay" --username relay --uri https://mail.example.com \
+  | hermes passbolt create --name "Mail relay" --username relay --uri https://mail.example.com \
       --note "Rotated quarterly" --secrets-stdin
-printf '%s' "$token" | passbolt-create --name "Mail relay" --password-stdin    # password only
+printf '%s' "$token" | hermes passbolt create --name "Mail relay" --password-stdin    # password only
 ```
 
-No `jq`? `PW="$pw" python3 -c 'import json,os; print(json.dumps({"password": os.environ["PW"]}))'`
-does the same. `totp` and `custom_fields` are optional; without `password`, add
-`--generate` (or `--no-password`).
+No `jq`? For a password alone use `--password-stdin` as above. `totp` and
+`custom_fields` are optional; with no secret to pass in, use `--generate` (or
+`--no-password`).
 
 When you enrol an account in two-factor authentication, store the TOTP seed
 (the `otpauth://` URI behind the QR code) in Passbolt straight away; it cannot
@@ -108,18 +113,18 @@ error, and do not treat the credential as stored.
 
 ## Share
 
-`passbolt_share` with `id` and `group` (or the shell `passbolt-share --id <uuid>
---group <name>`). Sharing at a level the group already has changes nothing, so
+`passbolt_share` with `id` and `group` (or the shell `hermes passbolt share --id
+<uuid> --group <name>`). Sharing at a level the group already has changes nothing, so
 a retry is safe.
 
 ## If something fails
 
-- **"not configured for this Hermes profile"**: your operator has not set up
+- **"not configured for the Hermes profile"**: your operator has not set up
   Passbolt for this profile. Say so; do not look for credentials elsewhere.
 - **"the server's metadata key CHANGED"**: stop. It is either a planned key
   rotation or someone impersonating the server. Ask a human to confirm the
-  rotation with the Passbolt administrator. Only after that may anyone re-run
-  with `--retrust`.
+  rotation with the Passbolt administrator. Only after that may the operator run
+  `hermes passbolt status --retrust`.
 - **Not found**: it is not shared with you. Ask the person who owns it to share
   it with your account. Do not try to get it another way.
 

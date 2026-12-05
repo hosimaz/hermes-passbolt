@@ -22,7 +22,7 @@ an error message when the settings say it should not; that defeats the metadata
 key pin; or that makes the helper talk to a host other than the configured
 server.
 
-Out of scope: an agent with shell access reading its own key file, and people who
+Out of scope: an agent with shell access reading its own profile's secrets, and people who
 can talk to the agent asking it to use the credentials shared with it. Both are
 by design; the boundary is what you share with the agent's Passbolt user and who
 can reach the agent. See *How secrets stay out of the conversation* in the README.

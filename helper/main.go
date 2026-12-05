@@ -13,7 +13,7 @@
 //	passbolt-share   share a resource with a group
 //	passbolt-status  show which account the active profile uses; test the login
 //
-// The account is the active Hermes profile's (see config.go). Secrets never go
+// The account is the active Hermes profile's, handed over by the plugin (see config.go). Secrets never go
 // on the command line and are printed only by `get`, one value at a time.
 package main
 
@@ -75,8 +75,8 @@ const usage = `passbolt-helper — Passbolt for Hermes Agent (one account per He
   Every command that talks to the server accepts --retrust, which accepts a
   CHANGED server metadata key and re-pins it. Without it a changed key is refused.
 
-  The account comes from the active profile: $HERMES_HOME/.env (PASSBOLT_URL,
-  PASSBOLT_PRIVATE_KEY_FILE, PASSBOLT_PASSPHRASE or PASSBOLT_PASSPHRASE_FILE).
+  The account is the active Hermes profile's, resolved by the Hermes plugin:
+  run these as "hermes [-p <profile>] passbolt <command>".
 `
 
 type usageError struct{ msg string }
@@ -871,13 +871,13 @@ func runStatus(args []string) error {
 	}
 	pin, _ := readPin(cfg.PinPath)
 	st := map[string]any{
-		"hermes_home": cfg.HermesHome,
-		"source":      cfg.Source,
-		"url":         cfg.URL,
-		"mfa_totp":    cfg.TOTPSecret != "",
-		"pin_file":    cfg.PinPath,
-		"pinned_key":  pin,
-		"logged_in":   false,
+		"profile":    cfg.Profile,
+		"source":     cfg.Source,
+		"url":        cfg.URL,
+		"mfa_totp":   cfg.TOTPSecret != "",
+		"pin_file":   cfg.PinPath,
+		"pinned_key": pin,
+		"logged_in":  false,
 	}
 	if !*offline {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -908,7 +908,7 @@ func runStatus(args []string) error {
 	if *asJSON {
 		return printJSON(st)
 	}
-	keys := []string{"hermes_home", "source", "url", "username", "full_name", "mfa_totp", "metadata_key", "pin_file", "pinned_key", "logged_in"}
+	keys := []string{"profile", "source", "url", "username", "full_name", "mfa_totp", "metadata_key", "pin_file", "pinned_key", "logged_in"}
 	for _, k := range keys {
 		if v, ok := st[k]; ok {
 			fmt.Printf("%-12s %v\n", k+":", v)

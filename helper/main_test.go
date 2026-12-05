@@ -62,23 +62,6 @@ func TestPinRoundTripIs0600(t *testing.T) {
 	}
 }
 
-// profile builds a Hermes home with a .env and a key file.
-func profile(t *testing.T, home, url string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Join(home, "passbolt"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "passbolt", "private.asc"), []byte(fakeKey), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	env := "# comment\nOTHER=1\nexport PASSBOLT_URL=\"" + url + "/\"\n" +
-		"PASSBOLT_PRIVATE_KEY_FILE=passbolt/private.asc\n" +
-		"PASSBOLT_PASSPHRASE='pass #with hash '\n"
-	if err := os.WriteFile(filepath.Join(home, ".env"), []byte(env), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func clearEnv(t *testing.T) {
 	for _, k := range append(credentialKeys, envResolved, "HERMES_HOME") {
 		t.Setenv(k, "")
@@ -86,111 +69,60 @@ func clearEnv(t *testing.T) {
 	}
 }
 
-func TestConfigComesFromTheActiveProfile(t *testing.T) {
-	clearEnv(t)
-	root := t.TempDir()
-	t.Setenv("HOME", root)
-	a := filepath.Join(root, ".hermes", "profiles", "alpha")
-	b := filepath.Join(root, ".hermes", "profiles", "beta")
-	profile(t, a, "https://vault-a.example.com")
-	profile(t, b, "https://vault-b.example.com")
-
-	// The ambient environment names a different account; it must be ignored.
-	t.Setenv("PASSBOLT_URL", "https://ambient.example.com")
-
-	for home, want := range map[string]string{a: "https://vault-a.example.com", b: "https://vault-b.example.com"} {
-		t.Setenv("HERMES_HOME", home)
-		cfg, err := loadConfig()
-		if err != nil {
-			t.Fatalf("%s: %v", home, err)
-		}
-		if cfg.URL != want {
-			t.Fatalf("%s: URL = %q, want %q", home, cfg.URL, want)
-		}
-		if cfg.Passphrase != "pass #with hash " {
-			t.Fatalf("passphrase = %q", cfg.Passphrase)
-		}
-		if !strings.HasPrefix(cfg.PinPath, filepath.Join(home, "passbolt")) {
-			t.Fatalf("pin %q is not under the profile", cfg.PinPath)
-		}
-		if !strings.Contains(cfg.PinPath, strings.TrimPrefix(want, "https://")) {
-			t.Fatalf("pin %q is not keyed by server", cfg.PinPath)
-		}
-	}
+func resolved(t *testing.T, url string) {
+	t.Setenv(envResolved, "1")
+	t.Setenv(envURL, url)
+	t.Setenv(envKey, fakeKey)
+	t.Setenv(envPassphrase, "pass #with hash ")
+	t.Setenv(envPin, "/data/passbolt/metadata-key.pin")
+	t.Setenv(envProfile, "alpha")
 }
 
-func TestNamedProfileNeverBorrowsTheAmbientAccount(t *testing.T) {
+func TestConfigComesOnlyFromThePlugin(t *testing.T) {
 	clearEnv(t)
-	root := t.TempDir()
-	t.Setenv("HOME", root)
-	named := filepath.Join(root, ".hermes", "profiles", "gamma")
-	if err := os.MkdirAll(named, 0o700); err != nil {
-		t.Fatal(err)
+	// Without the plugin's marker the account in the environment is refused,
+	// whatever it holds (it could be a gateway's or a shell's).
+	t.Setenv(envURL, "https://ambient.example.com")
+	t.Setenv(envKey, fakeKey)
+	t.Setenv(envPassphrase, "x")
+	t.Setenv(envPin, "/tmp/pin")
+	if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "hermes [-p <profile>] passbolt") {
+		t.Fatalf("err = %v; want a refusal", err)
 	}
-	t.Setenv("HERMES_HOME", named)
-	t.Setenv("PASSBOLT_URL", "https://ambient.example.com")
-	t.Setenv("PASSBOLT_PRIVATE_KEY_FILE", "/nope")
-	t.Setenv("PASSBOLT_PASSPHRASE", "x")
-	_, err := loadConfig()
-	if err == nil || !strings.Contains(err.Error(), "not configured for this Hermes profile") {
-		t.Fatalf("err = %v; want a not-configured error", err)
-	}
-}
-
-func TestDefaultProfileMayUseTheEnvironment(t *testing.T) {
-	clearEnv(t)
-	root := t.TempDir()
-	t.Setenv("HOME", root)
-	if err := os.MkdirAll(filepath.Join(root, ".hermes"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	keyPath := filepath.Join(root, "key.asc")
-	os.WriteFile(keyPath, []byte(fakeKey), 0o600)
-	t.Setenv("PASSBOLT_URL", "https://vault.example.com")
-	t.Setenv("PASSBOLT_PRIVATE_KEY_FILE", keyPath)
-	t.Setenv("PASSBOLT_PASSPHRASE", "x")
+	resolved(t, "https://vault-a.example.com/")
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Source != "process environment" || cfg.URL != "https://vault.example.com" {
+	if cfg.URL != "https://vault-a.example.com" || cfg.Passphrase != "pass #with hash " || cfg.Profile != "alpha" {
 		t.Fatalf("cfg = %+v", cfg)
 	}
-}
-
-func TestResolvedEnvironmentWins(t *testing.T) {
-	clearEnv(t)
-	root := t.TempDir()
-	t.Setenv("HOME", root)
-	home := filepath.Join(root, ".hermes", "profiles", "alpha")
-	profile(t, home, "https://from-file.example.com")
-	t.Setenv("HERMES_HOME", home)
-	t.Setenv(envResolved, "1")
-	t.Setenv("PASSBOLT_URL", "https://resolved.example.com")
-	t.Setenv("PASSBOLT_PRIVATE_KEY_FILE", "passbolt/private.asc")
-	t.Setenv("PASSBOLT_PASSPHRASE_FILE", "pp")
-	os.WriteFile(filepath.Join(home, "pp"), []byte("from-file\n"), 0o600)
-	cfg, err := loadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.URL != "https://resolved.example.com" || cfg.Passphrase != "from-file" {
+	if cfg.PinPath != "/data/passbolt/metadata-key.pin" || cfg.Source != "Hermes profile alpha" {
 		t.Fatalf("cfg = %+v", cfg)
 	}
 }
 
 func TestConfigRejectsBadValues(t *testing.T) {
 	clearEnv(t)
-	home := t.TempDir()
-	keyPath := filepath.Join(home, "k")
-	os.WriteFile(keyPath, []byte("not a key"), 0o600)
-	for name, vals := range map[string]map[string]string{
-		"no url":      {envKeyFile: keyPath, envPassphrase: "x"},
-		"bad scheme":  {envURL: "ftp://x", envKeyFile: keyPath, envPassphrase: "x"},
-		"no key":      {envURL: "https://x.example.com", envPassphrase: "x"},
-		"not armored": {envURL: "https://x.example.com", envKeyFile: keyPath, envPassphrase: "x"},
+	good := map[string]string{envURL: "https://x.example.com", envKey: fakeKey, envPassphrase: "x", envPin: "/p"}
+	for name, change := range map[string]map[string]string{
+		"no url":       {envURL: ""},
+		"bad scheme":   {envURL: "ftp://x"},
+		"no key":       {envKey: ""},
+		"not armored":  {envKey: "not a key"},
+		"no pass":      {envPassphrase: ""},
+		"no pin":       {envPin: ""},
+		"relative pin": {envPin: "pin"},
+		"relative ca":  {envCAFile: "ca.pem"},
 	} {
-		if _, err := buildConfig(home, vals, "test"); err == nil {
+		vals := map[string]string{}
+		for k, v := range good {
+			vals[k] = v
+		}
+		for k, v := range change {
+			vals[k] = v
+		}
+		if _, err := buildConfig(vals, "test"); err == nil {
 			t.Fatalf("%s: no error", name)
 		}
 	}
@@ -277,21 +209,18 @@ func TestCommandFromArgv0(t *testing.T) {
 }
 
 func TestConfigShareDefaults(t *testing.T) {
-	home := t.TempDir()
-	keyPath := filepath.Join(home, "k")
-	os.WriteFile(keyPath, []byte(fakeKey), 0o600)
-	base := map[string]string{envURL: "https://x.example.com", envKeyFile: keyPath, envPassphrase: "x"}
-	cfg, err := buildConfig(home, base, "test")
+	base := map[string]string{envURL: "https://x.example.com", envKey: fakeKey, envPassphrase: "x", envPin: "/p"}
+	cfg, err := buildConfig(base, "test")
 	if err != nil || cfg.ShareGroup != "" || cfg.ShareType != "owner" {
 		t.Fatalf("%+v %v", cfg, err)
 	}
 	base[envShareGroup], base[envShareType] = "Ops", "READ"
-	cfg, _ = buildConfig(home, base, "test")
+	cfg, _ = buildConfig(base, "test")
 	if cfg.ShareGroup != "Ops" || cfg.ShareType != "read" {
 		t.Fatalf("%+v", cfg)
 	}
 	base[envShareType] = "admin"
-	if cfg, _ = buildConfig(home, base, "test"); cfg.ShareType != "owner" {
+	if cfg, _ = buildConfig(base, "test"); cfg.ShareType != "owner" {
 		t.Fatalf("bad share type kept: %q", cfg.ShareType)
 	}
 }

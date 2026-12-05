@@ -4,7 +4,7 @@ Give your [Hermes](https://github.com/NousResearch/hermes-agent) AI agent its ow
 
 > A community plugin, not affiliated with Nous Research or Passbolt.
 
-Supports Passbolt's v4 format and **v5 encrypted metadata**. Tested end to end against Passbolt CE 5.18 in both formats, and with Hermes v0.18.2. Built for Hermes v0.22.
+Supports Passbolt's v4 format and **v5 encrypted metadata**. Tested end to end against Passbolt CE 5.18, and run in Hermes v0.22.5 with several profiles, both as separate processes and on one gateway serving them all. Needs Hermes **v0.22.5 or later**.
 
 **Contents**
 
@@ -27,12 +27,12 @@ Supports Passbolt's v4 format and **v5 encrypted metadata**. Tested end to end a
 |---|---|---|
 | name, username, URIs, description, note | yes | |
 | custom-field names and types | yes | |
-| password | | `pw=$(passbolt-get --id …)` |
-| TOTP (2FA) code | | `code=$(passbolt-get --id … --field totp)` |
-| PIN code | | `pin=$(passbolt-get --id … --field pin)` |
-| custom-field values | | `v=$(passbolt-get --id … --custom "API key")` |
+| password | | `pw=$(hermes passbolt get --id …)` |
+| TOTP (2FA) code | | `code=$(hermes passbolt get --id … --field totp)` |
+| PIN code | | `pin=$(hermes passbolt get --id … --field pin)` |
+| custom-field values | | `v=$(hermes passbolt get --id … --custom "API key")` |
 
-The right-hand column never enters the conversation unless you allow it (`PASSBOLT_TOOLS_REVEAL_SECRETS`).
+The right-hand column never enters the conversation unless you allow it (the `reveal_secrets` setting).
 
 **Tools** (toolset `passbolt`, on by default; switch it with `hermes tools`):
 
@@ -47,21 +47,21 @@ The right-hand column never enters the conversation unless you allow it (`PASSBO
 **Shell commands**, for using a secret in the agent's terminal without printing it:
 
 ```bash
-pw=$(passbolt-get --name "GitHub deploy")              # the password, into a variable
-code=$(passbolt-get --id <uuid> --field totp)          # the current 2FA code
-token=$(passbolt-get --id <uuid> --custom "API token") # a custom field's value
-passbolt-show --id <uuid>                              # the record without secrets
-passbolt-list --search github
-printf '%s' "$token" | passbolt-create --name "Mail relay" --password-stdin
-passbolt-share --id <uuid> --group Ops
-passbolt-status
+pw=$(hermes passbolt get --name "GitHub deploy")              # the password, into a variable
+code=$(hermes passbolt get --id <uuid> --field totp)          # the current 2FA code
+token=$(hermes passbolt get --id <uuid> --custom "API token") # a custom field's value
+hermes passbolt show --id <uuid>                              # the record without secrets
+hermes passbolt list --search github
+printf '%s' "$token" | hermes passbolt create --name "Mail relay" --password-stdin
+hermes passbolt share --id <uuid> --group Ops
+hermes passbolt status
 ```
 
-TOTP codes support SHA1, SHA256 and SHA512, 6 to 8 digits and any period. If the current code is about to expire, `passbolt-get --field totp` waits for the next one, so the agent never submits a stale code.
+They run inside Hermes, as the profile whose terminal runs them, and read the account the same way the tools do. Nothing to install: Hermes puts its own `hermes` command on the PATH of every command the agent runs. TOTP codes support SHA1, SHA256 and SHA512, 6 to 8 digits and any period. If the current code is about to expire, `hermes passbolt get --field totp` waits for the next one, so the agent never submits a stale code.
 
 **A skill** (`skills/passbolt/SKILL.md`) that teaches the agent the safe habits: read secrets into variables, never echo them, store new credentials in Passbolt, stop on a changed server key.
 
-**A command for you**: `hermes passbolt setup | status | install-cli`.
+**Commands for you**: `hermes passbolt setup | status`.
 
 Everything talks to Passbolt through one small bundled program, `passbolt-helper`, built on the official [go-passbolt](https://github.com/passbolt/go-passbolt) SDK. Nothing else needs installing: no `gpg`, no `go-passbolt-cli`, no Go toolchain. Builds for Linux and macOS (x86-64 and ARM) are included.
 
@@ -93,25 +93,14 @@ hermes plugins install hosimaz/hermes-passbolt --enable
 hermes passbolt setup
 ```
 
-It asks for the Passbolt URL, the path to the recovery kit and the passphrase. It copies the key and passphrase into `~/.hermes/passbolt/` (readable only by you), writes the settings into `~/.hermes/.env`, and tests the login. You can delete your copy of the recovery kit afterwards.
+It asks for the Passbolt URL, the path to the recovery kit, the passphrase (hidden as you type) and an optional share group, saves them, and tests the login. Like every Hermes plugin setting, they are stored per profile:
 
-Prefer to do it by hand? Put the key at `~/.hermes/passbolt/private.asc`, the passphrase in `~/.hermes/passbolt/passphrase` (both `chmod 600`), and add to `~/.hermes/.env`:
+- the settings in the profile's `config.yaml`, under `plugins.entries.passbolt.settings`;
+- the private key (base64-encoded on one line) and the passphrase as `PASSBOLT_PRIVATE_KEY` and `PASSBOLT_PASSPHRASE` in the profile's `.env`, or in a secret source such as Bitwarden or 1Password (see `hermes secrets`; there the key may also be stored armored).
 
-```bash
-PASSBOLT_URL=https://vault.example.com
-PASSBOLT_PRIVATE_KEY_FILE=passbolt/private.asc     # relative to the profile's folder
-PASSBOLT_PASSPHRASE_FILE=passbolt/passphrase
-```
+You can delete your copy of the recovery kit afterwards. In the Hermes Desktop app the same settings appear as a form under **Settings → Plugins → Passbolt**.
 
-### Step 4. Put the shell commands on PATH
-
-```bash
-hermes passbolt install-cli          # links passbolt-get, -show & co. into ~/.local/bin
-```
-
-One install serves every profile: the commands always use the account of the profile they run under.
-
-### Step 5. Optional: the skill
+### Step 4. Optional: the skill
 
 The skill is available to the agent as `passbolt:passbolt`. To have it listed in the agent's skill index as well:
 
@@ -119,7 +108,7 @@ The skill is available to the agent as `passbolt:passbolt`. To have it listed in
 cp -r ~/.hermes/plugins/passbolt/skills/passbolt ~/.hermes/skills/
 ```
 
-### Step 6. Restart and check
+### Step 5. Restart and check
 
 ```bash
 hermes passbolt status
@@ -136,10 +125,14 @@ Then ask the agent: *"Which Passbolt credentials can you see?"*
 
 Every Hermes profile is a separate agent with its own folder (`~/.hermes` for the default profile, `~/.hermes/profiles/<name>` for the others). This plugin keeps one Passbolt account per profile:
 
-- The account is read from **that profile's own `.env`**. Relative paths (`passbolt/private.asc`) are relative to that profile's folder.
-- A named profile **never** borrows another account. If its `.env` has no `PASSBOLT_URL`, it is simply "not configured", even if the gateway process happens to have `PASSBOLT_*` variables set. Only the default profile may also take its account from the process environment.
-- The server-key pin (below) is kept per profile and per server.
-- In a gateway serving several profiles, each tool call uses the account of the profile it runs for, and so do the shell commands the agent runs (Hermes sets `HERMES_HOME` for them).
+- The settings come from **that profile's `config.yaml`** and the key and passphrase from **that profile's secrets**, both read through Hermes (`ctx.get_config` and `get_secret`), never from another profile's files.
+- A profile without its own `url` setting is "not configured". On a gateway serving several profiles, a profile never sees the secrets of the profile the gateway was started with: Hermes gives each turn only that profile's secrets.
+- The server-key pin (below) is kept per profile and per server, in the profile's `plugin-data/passbolt/`.
+- In a gateway serving several profiles, each tool call uses the account of the profile it runs for, and so do the `hermes passbolt` commands the agent runs in its terminal.
+
+Checked on Hermes v0.22.5 with the gateway's own profile switching: two profiles each signed in as their own Passbolt user and saw only their own records; a third, unconfigured profile got "not configured" although the gateway's environment held an admin's key and passphrase; each profile's pin stayed in its own folder; no secret value appeared in any tool output; and neither the key nor the passphrase reached any profile's shell.
+
+A process that serves only one profile (`hermes -p research chat`, or a gateway for one profile) follows Hermes' own rule for secrets: the profile's `.env` first, then that process's environment. Don't put another account's `PASSBOLT_*` secrets in the environment of a service that runs a profile.
 
 Hermes loads plugins from each profile's own `plugins/` folder, so install and configure per profile:
 
@@ -155,23 +148,28 @@ Give each agent its own Passbolt user. Two profiles can use the same user if you
 
 ## Settings
 
-All settings go in the profile's `.env`. Only the first three are needed.
+Per profile, under `plugins.entries.passbolt.settings` in that profile's `config.yaml` (`hermes [-p <profile>] config set plugins.entries.passbolt.settings.<name> <value>`, or the Desktop app's plugin settings). Only `url` and the two secrets are needed.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `PASSBOLT_URL` | | Server URL, e.g. `https://vault.example.com`. |
-| `PASSBOLT_PRIVATE_KEY_FILE` | | The account's armored private key. Relative to the profile folder. (`PASSBOLT_GPG_PRIVATE_KEY_FILE` is accepted too.) |
-| `PASSBOLT_PASSPHRASE_FILE` or `PASSBOLT_PASSPHRASE` | | The key's passphrase: a file (recommended) or the value itself. |
-| `PASSBOLT_SHARE_GROUP` | none | Group that every new record is shared with, by the tool and by `passbolt-create` (`--no-share` skips it). If that share fails, the new record is deleted again, so nothing is left stored but unshared. |
-| `PASSBOLT_SHARE_TYPE` | `owner` | Permission for that group: `read`, `update` or `owner`. |
-| `PASSBOLT_TOOLS` | `all` | `all`, `read` (list/get/status only) or `off`. |
-| `PASSBOLT_TOOLS_REVEAL_SECRETS` | `false` | Let `passbolt_get` return secret values (password, TOTP code, PIN, custom-field values) into the conversation. See the next section before turning this on. |
-| `PASSBOLT_TOTP_SECRET` | | Only if the agent's own Passbolt user signs in with TOTP two-factor. (Records' TOTP codes need no setting.) |
-| `PASSBOLT_CA_FILE` | | Extra CA certificates (PEM) for a server with a private CA. |
-| `PASSBOLT_METADATA_PIN` | `passbolt/metadata-key-<host>.pin` | Where the server's metadata key fingerprint is pinned. |
-| `PASSBOLT_HELPER` | bundled | Path to a `passbolt-helper` binary, for platforms without a bundled build. |
+| `url` | | Server URL, e.g. `https://vault.example.com`. |
+| `share_group` | none | Group that every new record is shared with, by the tool and by `hermes passbolt create` (`--no-share` skips it). If that share fails, the new record is deleted again, so nothing is left stored but unshared. |
+| `share_type` | `owner` | Permission for that group: `read`, `update` or `owner`. |
+| `tools` | `all` | `all`, `read` (list/get/status only) or `off`. |
+| `reveal_secrets` | `false` | Let `passbolt_get` return secret values (password, TOTP code, PIN, custom-field values) into the conversation. See the next section before turning this on. |
+| `ca_file` | | Absolute path to extra CA certificates (PEM) for a server with a private CA. |
 
-Proxies (`HTTPS_PROXY`, `NO_PROXY`) and the system trust store are honoured.
+Secrets, in the profile's `.env` or a Hermes secret source:
+
+| Secret | Meaning |
+|---|---|
+| `PASSBOLT_PRIVATE_KEY` | The account's armored private key, base64-encoded on one line (`hermes passbolt setup` encodes it; a secret source may hold it armored). |
+| `PASSBOLT_PASSPHRASE` | The key's passphrase. |
+| `PASSBOLT_TOTP_SECRET` | Only if the agent's own Passbolt user signs in with TOTP two-factor. (Records' TOTP codes need no setting.) |
+
+`PASSBOLT_HELPER` (process environment) points at a `passbolt-helper` binary, for platforms without a bundled build. Proxies (`HTTPS_PROXY`, `NO_PROXY`) and the system trust store are honoured.
+
+**Upgrading from 1.x:** settings moved from `PASSBOLT_*` lines in `.env` to `config.yaml`, the key and passphrase files are gone, and the metadata-key pin moved to `plugin-data/passbolt/`. Run `hermes [-p <profile>] passbolt setup` once per profile (pointing it at the old `passbolt/private.asc`), move the server-key pin across so a changed key is still caught (`mkdir -p plugin-data/passbolt && mv passbolt/metadata-key-*.pin plugin-data/passbolt/` in the profile folder), then delete the old `PASSBOLT_*` lines and the `passbolt/` folder. The `passbolt-get`, `passbolt-show` … commands became `hermes passbolt get`, `show` …; remove their links from `~/.local/bin`.
 
 ---
 
@@ -181,19 +179,21 @@ Anything a tool returns becomes part of the conversation: it is sent to the mode
 
 - **Tools never return secret values**: passwords, TOTP seeds and codes, PIN codes, custom-field values. Asked for one, `passbolt_get` answers with the terminal command to use instead.
 - **What tools do show**: name, username, URIs, description, note, custom-field names and types, and which secrets a record has.
-- **The shell commands read into a variable**: `code=$(passbolt-get --id … --field totp)` uses the value without printing it.
+- **The shell commands read into a variable**: `code=$(hermes passbolt get --id … --field totp)` uses the value without printing it.
 - **`passbolt_create` generates the password itself** and returns only the id. Secrets the agent already holds go in on stdin (`--password-stdin` or `--secrets-stdin` JSON), never as a command-line argument, which every process on the machine could read.
 - **Names, usernames, URIs, descriptions and notes are marked as untrusted data**, since people write them.
 
-`PASSBOLT_TOOLS_REVEAL_SECRETS=true` lets `passbolt_get` return secret values. Use it only when the model provider and session storage are acceptable places for those secrets.
+The `reveal_secrets` setting lets `passbolt_get` return secret values. Use it only when the model provider and session storage are acceptable places for those secrets.
 
-**Be clear about the boundary.** The agent can run shell commands as your computer user, so it can read its own key file and anything its Passbolt user can decrypt. The real protection is in Passbolt: give each agent its own user and share with it only what it needs. Anyone who can talk to the agent can ask it to use those credentials, so limit who can reach the agent.
+**Keeping the secrets out of the agent's shell** uses a Hermes internal: Hermes hides its own secrets from the commands the agent runs but has no public way yet for a plugin to add its own, so the plugin adds `PASSBOLT_PRIVATE_KEY`, `PASSBOLT_PASSPHRASE` and `PASSBOLT_TOTP_SECRET` to Hermes' list. It works with plugins running inside Hermes (the default). With `plugins.isolation: host` it cannot, and `passbolt_status` warns.
+
+**Be clear about the boundary.** The agent can run shell commands as your computer user, so it can read its profile's `.env` and anything its Passbolt user can decrypt. The real protection is in Passbolt: give each agent its own user and share with it only what it needs. Anyone who can talk to the agent can ask it to use those credentials, so limit who can reach the agent.
 
 ---
 
 ## Server key pinning (v5)
 
-On a Passbolt v5 server with encrypted metadata, credentials' names and URIs are encrypted with a shared **metadata key** that the server hands out. A malicious or compromised server could swap that key. So the first time the plugin sees the key, it records its fingerprint in `passbolt/metadata-key-<host>.pin` in the profile folder, and from then on it **refuses** to store or share anything if the key changes:
+On a Passbolt v5 server with encrypted metadata, credentials' names and URIs are encrypted with a shared **metadata key** that the server hands out. A malicious or compromised server could swap that key. So the first time the plugin sees the key, it records its fingerprint in `plugin-data/passbolt/metadata-key-<host>.pin` in the profile folder, and from then on it **refuses** to store or share anything if the key changes:
 
 ```
 REFUSING: the server's metadata key CHANGED.
@@ -213,16 +213,17 @@ The pin is per profile and per server, so two agents on two different servers ne
 
 | Message | What to do |
 |---|---|
-| `Passbolt is not configured for this Hermes profile` | Run `hermes passbolt setup` for that profile (`hermes -p <name> passbolt setup`). |
+| `Passbolt is not configured for the Hermes profile '…'` | Run `hermes passbolt setup` for that profile (`hermes -p <name> passbolt setup`). |
+| `missing PASSBOLT_PRIVATE_KEY …` | The URL is set but a secret is not; run `hermes -p <name> passbolt setup` again. |
+| `passbolt-helper is run by the Hermes Passbolt plugin` | The helper was started on its own; use `hermes passbolt …`. |
 | `No passbolt-helper build for …` | Your platform has no bundled build. Build one (below) or set `PASSBOLT_HELPER`. |
-| `login to … : …` | Wrong URL, key or passphrase, or the user is disabled. `hermes passbolt status` shows which account and source are used. |
-| `… is readable by other users` | `chmod 600` the key and passphrase files. |
+| `login to … : …` | Wrong URL, key or passphrase, or the user is disabled. `hermes passbolt status` shows which profile and server are used. |
 | `no resource named "X" is shared with this account` | Not shared with the agent's user. Share it in Passbolt. |
 | `several resources are named "X"` | Use the id instead (`passbolt_list` shows ids). |
 | `no custom field "X"; the record has: …` | Use one of the listed names (matching ignores case). |
 | `custom fields need a Passbolt server using the v5 format` | The server stores records in the older v4 format, which has no custom fields. An administrator can enable encrypted metadata (v5). |
 | `the server's metadata key CHANGED` | See [Server key pinning](#server-key-pinning-v5). |
-| Tools missing in the agent | `hermes plugins list` (enabled?), `hermes tools` (is `passbolt` ticked for that platform?), `PASSBOLT_TOOLS`. |
+| Tools missing in the agent | `hermes plugins list` (enabled?), `hermes tools` (is `passbolt` ticked for that platform?), the `tools` setting. |
 
 ---
 
@@ -244,6 +245,7 @@ python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 python -m pytest                 # plugin tests, no network, no Hermes needed
 (cd helper && go test ./...)     # helper tests
+hermes plugins validate . && hermes plugins doctor . --ci    # Hermes' own checks
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).

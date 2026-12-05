@@ -6,12 +6,19 @@ Thanks for helping. Bug reports, fixes and well-scoped features are welcome.
 
 - For anything larger than a small fix, open an issue first so we can agree on
   the approach.
-- **Zero core edits.** The plugin talks to Hermes only through the plugin API
-  (`ctx.register_tool`, `ctx.register_skill`, `ctx.register_cli_command`).
+- **Zero core edits, documented routes only.** The plugin talks to Hermes through
+  the plugin API (`ctx.register_tool`, `ctx.register_skill`,
+  `ctx.register_cli_command`, `ctx.get_config`/`ctx.set_config`), reads secrets
+  with `agent.secret_scope.get_secret` and keeps state in `plugin_data_dir()`. It
+  never reads `.env` or other credential files itself, and the helper reads only
+  what the plugin hands it. The one exception is `env_scrub.py` (see its
+  docstring), which must stay a silent no-op when Hermes changes.
 - **Secrets stay out of results.** No tool, log line, error or command-line
   argument may carry a secret value unless a setting explicitly allows it.
-- **One account per profile.** Never read credentials from a source shared by
-  all profiles (process environment for a named profile, per-OS-user config).
+- **One account per profile.** Settings come from `ctx.get_config` and secrets
+  from `get_secret`, at call time, so a gateway serving several profiles gives
+  each call the served profile's values. Never cache them across calls, and never
+  read a source shared by all profiles.
 
 ## Running the tests
 
@@ -20,6 +27,14 @@ python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 python -m pytest
 (cd helper && go test ./...)
+```
+
+Before a release, also run Hermes' own checks against a Hermes install (the same
+ones the plugin catalog runs):
+
+```bash
+hermes plugins validate /path/to/hermes-passbolt
+hermes plugins doctor /path/to/hermes-passbolt --ci
 ```
 
 The suite never touches the network. A change to `helper/` must come with

@@ -5,7 +5,9 @@ import json
 
 import pytest
 
-from hermes_passbolt import backend, profile_env, tools
+from conftest import hermes, use
+
+from hermes_passbolt import backend, tools
 
 ID = "0c7f5b8e-1d2a-4f3b-9a8c-123456789abc"
 
@@ -25,8 +27,7 @@ class Recorder:
 
 @pytest.fixture
 def helper(monkeypatch, profiles):
-    monkeypatch.setenv("HERMES_HOME", str(profiles["alpha"]))
-    profile_env.invalidate_cache()
+    use("alpha")
     rec = Recorder()
     monkeypatch.setattr(backend, "run", rec)
     return rec
@@ -54,16 +55,16 @@ def test_get_returns_the_safe_view(helper):
     out = call(tools.passbolt_get, id=ID)
     assert helper.calls[0]["command"] == "show" and helper.calls[0]["args"] == ["--id", ID]
     assert out["custom_fields"][0]["name"] == "API key" and out["note"] == "n"
-    assert f"passbolt-get --id {ID} --field totp" in out["note_for_you"]
+    assert f"hermes passbolt get --id {ID} --field totp" in out["note_for_you"]
 
 
 @pytest.mark.parametrize(
     "args, command",
     [
-        ({"secret": "password"}, "pw=$(passbolt-get --name 'GitHub deploy')"),
-        ({"secret": "totp"}, "code=$(passbolt-get --name 'GitHub deploy' --field totp)"),
-        ({"secret": "pin"}, "pin=$(passbolt-get --name 'GitHub deploy' --field pin)"),
-        ({"custom_field": "API key"}, "value=$(passbolt-get --name 'GitHub deploy' --custom 'API key')"),
+        ({"secret": "password"}, "pw=$(hermes passbolt get --name 'GitHub deploy')"),
+        ({"secret": "totp"}, "code=$(hermes passbolt get --name 'GitHub deploy' --field totp)"),
+        ({"secret": "pin"}, "pin=$(hermes passbolt get --name 'GitHub deploy' --field pin)"),
+        ({"custom_field": "API key"}, "value=$(hermes passbolt get --name 'GitHub deploy' --custom 'API key')"),
     ],
 )
 def test_secret_values_are_refused_by_default(helper, args, command):
@@ -72,8 +73,8 @@ def test_secret_values_are_refused_by_default(helper, args, command):
     assert helper.calls == []  # nothing was even fetched
 
 
-def test_secret_values_when_the_operator_allows_them(helper, monkeypatch):
-    monkeypatch.setenv("PASSBOLT_TOOLS_REVEAL_SECRETS", "true")
+def test_secret_values_when_the_operator_allows_them(helper):
+    hermes().settings["alpha"]["reveal_secrets"] = True
     helper.replies["get"] = ("s3cret  \n", "")
     assert call(tools.passbolt_get, id=ID, secret="password")["value"] == "s3cret  "
     assert helper.calls[-1]["args"] == ["--id", ID, "--field", "password"]
@@ -148,18 +149,25 @@ def test_helper_errors_come_back_as_tool_errors(helper):
     assert "CHANGED" in call(tools.passbolt_list)["error"]
 
 
-def test_unconfigured_profile(monkeypatch, clean_env):
-    gamma = clean_env / ".hermes" / "profiles" / "gamma"
-    gamma.mkdir(parents=True)
-    monkeypatch.setenv("HERMES_HOME", str(gamma))
-    profile_env.invalidate_cache()
+def test_unconfigured_profile(clean_env):
+    use("gamma")
     assert "not configured" in call(tools.passbolt_list)["error"]
-    assert tools.read_tools_available() is False
+    assert not tools.read_tools_available() and not tools.status_tools_available()
 
 
-def test_tool_modes(helper, monkeypatch):
+def test_tool_modes(helper):
     assert tools.read_tools_available() and tools.write_tools_available()
-    monkeypatch.setenv("PASSBOLT_TOOLS", "read")
+    hermes().settings["alpha"]["tools"] = "read"
     assert tools.read_tools_available() and not tools.write_tools_available()
-    monkeypatch.setenv("PASSBOLT_TOOLS", "off")
+    hermes().settings["alpha"]["tools"] = "off"
     assert not tools.read_tools_available() and not tools.write_tools_available()
+    assert not tools.status_tools_available()
+
+
+def test_tools_hidden_without_secrets_but_status_explains(clean_env):
+    from conftest import make_profile
+
+    make_profile("half", "https://vault.example.com", key="", passphrase="")
+    use("half")
+    assert tools.status_tools_available() and not tools.read_tools_available()
+    assert "PASSBOLT_PRIVATE_KEY" in call(tools.passbolt_status)["error"]

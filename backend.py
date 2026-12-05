@@ -3,8 +3,9 @@
 The helper is a static Go binary built on the official go-passbolt SDK, so it
 speaks to Passbolt v4 and v5 (encrypted metadata) servers with nothing else
 installed. This module finds the build for this machine, hands it the account
-in a minimal child environment (never on the command line, where every process
-on the host could read it) and returns its output.
+the plugin resolved through Hermes in a minimal child environment (never on the
+command line, where every process on the host could read it) and returns its
+output, or lets it write straight to the caller's terminal (``hermes passbolt``).
 """
 from __future__ import annotations
 
@@ -13,11 +14,12 @@ import platform
 import shutil
 import stat
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
-from .config import Account
+from .account import Account
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 BIN_DIR = PLUGIN_DIR / "bin"
@@ -81,8 +83,7 @@ def missing_helper_message() -> str:
 
 def child_env(acct: Account) -> dict:
     env = {k: os.environ[k] for k in _PASSTHROUGH if k in os.environ}
-    env.update({k: v for k, v in acct.values.items() if v is not None})
-    env["HERMES_HOME"] = str(acct.home)
+    env.update(acct.helper_env())
     env["PASSBOLT_RESOLVED"] = "1"
     return env
 
@@ -108,7 +109,6 @@ def run(acct: Account, command: str, args: List[str], stdin: Optional[str] = Non
             text=True,
             timeout=TIMEOUT_SECONDS,
             env=child_env(acct),
-            cwd=str(acct.home) if acct.home.is_dir() else None,
         )
     except subprocess.TimeoutExpired:
         raise HelperError(f"passbolt-helper {command} timed out after {TIMEOUT_SECONDS}s") from None
@@ -117,3 +117,22 @@ def run(acct: Account, command: str, args: List[str], stdin: Optional[str] = Non
     if proc.returncode != 0:
         raise HelperError(_error_text(proc.stderr, proc.returncode))
     return Result(proc.stdout or "", proc.stderr or "")
+
+
+def run_attached(acct: Account, command: str, args: List[str]) -> int:
+    """Run the helper on the caller's own stdin/stdout/stderr (``hermes passbolt get`` …).
+
+    A secret the helper prints goes straight to whatever captures the command's
+    output (``pw=$(hermes passbolt get …)``); it never passes through Hermes'
+    output or logs."""
+    helper = helper_path()
+    if helper is None:
+        raise HelperError(missing_helper_message())
+    env = child_env(acct)
+    try:
+        sys.stdout.flush()
+        return subprocess.run([str(helper), command, *args], env=env, timeout=TIMEOUT_SECONDS).returncode
+    except subprocess.TimeoutExpired:
+        raise HelperError(f"passbolt-helper {command} timed out after {TIMEOUT_SECONDS}s") from None
+    except OSError as exc:
+        raise HelperError(f"could not run passbolt-helper: {exc}") from None

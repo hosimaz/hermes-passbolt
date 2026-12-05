@@ -3,9 +3,14 @@
 The plugin directory is bound as the package ``hermes_passbolt`` so its relative
 imports work whatever the checkout folder is called. This directory has no
 ``__init__.py`` on purpose, so it can never shadow the plugin package.
+
+``FakeHermes`` stands in for Hermes: per-profile settings (config.yaml
+``plugins.entries.passbolt.settings``), per-profile secrets (``.env``), plugin
+data folders, and which profile is being served.
 """
 from __future__ import annotations
 
+import base64
 import importlib.util
 import os
 import sys
@@ -34,9 +39,44 @@ def _bind():
 _bind()
 
 
+class FakeHermes:
+    def __init__(self, root: Path):
+        self.root = root
+        self.settings = {}
+        self.secrets = {}
+        self.active = "default"
+
+    @property
+    def profile_name(self):
+        return self.active
+
+    def home(self, name):
+        return self.root / ".hermes" if name == "default" else self.root / ".hermes" / "profiles" / name
+
+    def get_config(self, key, default=None):
+        return self.settings.get(self.active, {}).get(key, default)
+
+    def set_config(self, key, value):
+        self.settings.setdefault(self.active, {})[key] = value
+
+    def get_secret(self, name):
+        return self.secrets.get(self.active, {}).get(name)
+
+    def data_dir(self):
+        path = self.home(self.active) / "plugin-data" / "passbolt"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+
+def hermes() -> FakeHermes:
+    from hermes_passbolt import account
+
+    return account._CTX
+
+
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch, tmp_path):
-    """A fake HOME with an empty default profile, and no PASSBOLT_* in the env."""
+    """A fresh FakeHermes bound to the plugin; no PASSBOLT_* in the environment."""
     for key in list(os.environ):
         if key.startswith("PASSBOLT_") or key == "HERMES_HOME":
             monkeypatch.delenv(key, raising=False)
@@ -44,29 +84,33 @@ def clean_env(monkeypatch, tmp_path):
     (home / ".hermes").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    from hermes_passbolt import profile_env
+    from hermes_passbolt import account
 
-    profile_env.invalidate_cache()
+    account.bind(FakeHermes(home))
+    monkeypatch.setattr(account, "get_secret", lambda name: account._CTX.get_secret(name))
+    monkeypatch.setattr(account, "data_dir", lambda: account._CTX.data_dir())
     yield home
-    profile_env.invalidate_cache()
+    account.bind(None)
 
 
-def make_profile(home: Path, url: str, extra: str = "") -> Path:
-    (home / "passbolt").mkdir(parents=True, exist_ok=True)
-    (home / "passbolt" / "private.asc").write_text(FAKE_KEY)
-    (home / "passbolt" / "passphrase").write_text("secret pass\n")
-    (home / ".env").write_text(
-        f"PASSBOLT_URL={url}\n"
-        "PASSBOLT_PRIVATE_KEY_FILE=passbolt/private.asc\n"
-        "PASSBOLT_PASSPHRASE_FILE=passbolt/passphrase\n" + extra
-    )
-    return home
+def make_profile(name: str, url: str, key: str = FAKE_KEY, passphrase: str = "secret pass", **settings):
+    h = hermes()
+    h.settings[name] = {"url": url, **settings}
+    secrets = {}
+    if key:
+        secrets["PASSBOLT_PRIVATE_KEY"] = base64.b64encode(key.encode()).decode()
+    if passphrase:
+        secrets["PASSBOLT_PASSPHRASE"] = passphrase
+    h.secrets[name] = secrets
+    return h.home(name)
+
+
+def use(name: str):
+    hermes().active = name
 
 
 @pytest.fixture
 def profiles(clean_env):
-    """Two named profiles with different accounts, plus helpers to switch."""
-    root = clean_env / ".hermes" / "profiles"
-    a = make_profile(root / "alpha", "https://vault-a.example.com", "PASSBOLT_SHARE_GROUP=Ops\n")
-    b = make_profile(root / "beta", "https://vault-b.example.com")
-    return {"alpha": a, "beta": b}
+    """Two named profiles with different accounts."""
+    return {"alpha": make_profile("alpha", "https://vault-a.example.com", share_group="Ops"),
+            "beta": make_profile("beta", "https://vault-b.example.com")}

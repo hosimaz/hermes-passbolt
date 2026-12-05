@@ -3,6 +3,39 @@
 All notable changes. Versions follow [SemVer](https://semver.org): a new tool or
 setting is a minor version, a fix is a patch.
 
+## 2.0.0
+
+Follows Hermes' standard plugin layout and settings. Needs Hermes v0.22.5 or later.
+
+- **Settings moved** from `PASSBOLT_*` lines in the profile's `.env` to the
+  profile's `config.yaml` (`plugins.entries.passbolt.settings`, declared as
+  `config_schema` so the Desktop app shows a form): `url`, `share_group`,
+  `share_type`, `tools`, `reveal_secrets` (was `PASSBOLT_TOOLS_REVEAL_SECRETS`),
+  `ca_file` (now an absolute path).
+- **Secrets** are read only through Hermes (`get_secret`), so vault-backed secret
+  sources work and a multiplexed gateway gives each profile only its own:
+  `PASSBOLT_PRIVATE_KEY` (the armored key, base64 on one line, or armored from a
+  secret source), `PASSBOLT_PASSPHRASE`, `PASSBOLT_TOTP_SECRET`. The key and
+  passphrase files and `PASSBOLT_*_FILE` are gone.
+- **The shell commands became `hermes passbolt …`**: `passbolt-get` is
+  `hermes passbolt get`, likewise `show`, `list`, `create`, `share`, `status`
+  (same options). They run inside Hermes as the profile of the terminal that runs
+  them; the helper writes a value straight to the command's output, so
+  `pw=$(hermes passbolt get …)` still keeps it out of the conversation.
+  `install-cli` is gone, and the helper refuses to run on its own: it no longer
+  reads any profile file, only what the plugin hands it.
+- The metadata-key pin lives in the profile's `plugin-data/passbolt/`.
+- The key, passphrase and TOTP seed are kept out of the agent's shell, including
+  sub-agents that inherit credentials; `passbolt_status` warns when they cannot
+  be (`plugins.isolation: host`). `passbolt_status` stays available with a URL
+  but no secrets, to say what is missing.
+- The skill no longer shows `curl` or `os.environ` examples (Hermes' install
+  scanner flagged them); it shows `--password-stdin` hand-offs instead.
+- Tool schemas live in `schemas.py`; registration in `__init__.py`.
+- Upgrade: run `hermes [-p <profile>] passbolt setup` once per profile, move the
+  pin file into `plugin-data/passbolt/`, then remove the old `PASSBOLT_*` lines,
+  the `passbolt/` folder and the `passbolt-*` links.
+
 ## 1.1.0
 
 - **TOTP:** records' two-factor codes are generated locally from the stored seed

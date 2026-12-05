@@ -1,12 +1,18 @@
 name: passbolt
 label: Passbolt
 kind: standalone
-version: 1.1.0
+version: 2.0.0
+manifest_version: 2
+api_version: 1
+requires_hermes: ">=0.22.5"
+license: GPL-3.0-only
+homepage: https://github.com/hosimaz/hermes-passbolt
+tags: [passbolt, secrets, credentials, vault]
 description: >
   Passbolt for Hermes Agent: each profile gets its own Passbolt account, with
   tools to list, read, create and share records (passwords, TOTP codes, PINs,
-  notes, custom fields), shell commands that keep secret values out of the
-  conversation, and support for Passbolt v5 encrypted metadata.
+  notes, custom fields), `hermes passbolt` shell commands that keep secret values
+  out of the conversation, and support for Passbolt v5 encrypted metadata.
 author: Hossein Mazrooei
 provides_tools:
   - passbolt_list
@@ -14,53 +20,17 @@ provides_tools:
   - passbolt_status
   - passbolt_create
   - passbolt_share
-# Nothing is required at install time: run `hermes passbolt setup` (once per
-# profile), which also stores the key and passphrase safely. All settings are
-# per profile, in that profile's .env.
-optional_env:
-  - name: PASSBOLT_URL
-    description: "Passbolt server URL, e.g. https://vault.example.com"
-    prompt: "Passbolt URL"
-    password: false
-  - name: PASSBOLT_PRIVATE_KEY_FILE
-    description: "Armored private key of the agent's Passbolt user; a relative path is relative to the profile's home."
-    prompt: "Private key file"
-    password: false
-  - name: PASSBOLT_PASSPHRASE_FILE
-    description: "File holding the private key's passphrase (relative to the profile's home). Either this or PASSBOLT_PASSPHRASE."
-    prompt: "Passphrase file"
-    password: false
-  - name: PASSBOLT_PASSPHRASE
-    description: "The private key's passphrase. Either this or PASSBOLT_PASSPHRASE_FILE."
-    prompt: "Passphrase"
-    password: true
-    secret: true
-  - name: PASSBOLT_SHARE_GROUP
-    description: "Group that new records are shared with (name or UUID), by the tool and passbolt-create. Empty: not shared."
-    prompt: "Default share group"
-    password: false
-  - name: PASSBOLT_SHARE_TYPE
-    description: "Permission for that group: read | update | owner (default owner)."
-    prompt: "Default share permission"
-    password: false
-  - name: PASSBOLT_TOOLS
-    description: "Agent tools: all (default) | read | off."
-    prompt: "Agent tools (all/read/off)"
-    password: false
-  - name: PASSBOLT_TOOLS_REVEAL_SECRETS
-    description: "Let passbolt_get return secret values (password, TOTP code, PIN, custom-field values) into the conversation (default false)."
-    prompt: "Reveal secret values to tools? (true/false)"
-    password: false
-  - name: PASSBOLT_TOTP_SECRET
-    description: "TOTP seed for the agent's OWN Passbolt login, only if that user has TOTP MFA. Records' TOTP codes need no setting."
-    prompt: "TOTP secret"
-    password: true
-    secret: true
-  - name: PASSBOLT_CA_FILE
-    description: "Extra CA certificates (PEM) for a server behind a private CA."
-    prompt: "CA file"
-    password: false
-  - name: PASSBOLT_METADATA_PIN
-    description: "Where the server's metadata key fingerprint is pinned (default <profile>/passbolt/metadata-key-<host>.pin)."
-    prompt: "Metadata key pin file"
-    password: false
+# Per profile: settings in that profile's config.yaml (plugins.entries.passbolt.settings),
+# the private key (base64, one line) and passphrase as PASSBOLT_PRIVATE_KEY and
+# PASSBOLT_PASSPHRASE in that profile's .env. `hermes -p <profile> passbolt setup`
+# sets them. Nothing is required at install time.
+config_schema:
+  url: {"type": "str", "default": "", "label": "Passbolt URL", "required": true, "description": "Base URL of the Passbolt server, e.g. https://vault.example.com"}
+  share_group: {"type": "str", "default": "", "label": "Default share group", "description": "Group (name or UUID) that new records are shared with. Empty: not shared."}
+  share_type: {"type": "str", "default": "owner", "choices": ["read", "update", "owner"], "label": "Share permission", "description": "Permission the default group gets on new records."}
+  tools: {"type": "str", "default": "all", "choices": ["all", "read", "off"], "label": "Agent tools", "description": "all: read, create and share; read: read only; off: no tools."}
+  reveal_secrets: {"type": "bool", "default": false, "label": "Reveal secrets to tools", "description": "Let passbolt_get return secret values (password, TOTP code, PIN, custom-field values) into the conversation. Off: the agent uses them only in the terminal."}
+  ca_file: {"type": "str", "default": "", "label": "CA file", "description": "Absolute path to extra CA certificates (PEM) for a server with a private CA."}
+  private_key: {"type": "secret", "env": "PASSBOLT_PRIVATE_KEY", "label": "Private key", "description": "The agent's Passbolt user's armored private key, base64-encoded on one line (`hermes passbolt setup` encodes it)."}
+  passphrase: {"type": "secret", "env": "PASSBOLT_PASSPHRASE", "label": "Passphrase", "description": "The private key's passphrase."}
+  totp_secret: {"type": "secret", "env": "PASSBOLT_TOTP_SECRET", "label": "Login TOTP seed", "description": "Only if the agent's own Passbolt login has TOTP MFA. Records' TOTP codes need no setting."}
