@@ -15,4 +15,7 @@ credited. Modified versions must say that they were changed.
 
 The bundled passbolt-helper binaries include the go-passbolt SDK
 (https://github.com/passbolt/go-passbolt, MIT License) and its dependencies,
-among them gopenpgp and go-crypto (BSD-3-Clause).
+among them gopenpgp (MIT), go-crypto, circl, uuid, go-querystring and the
+golang.org/x modules (BSD-3-Clause), jsonschema (Apache-2.0) and the Go
+standard library (BSD-3-Clause). Their copyright notices and license texts
+are in bin/THIRD_PARTY_LICENSES.txt, which must stay with the binaries.
