@@ -10,7 +10,8 @@ It runs inside Hermes, so the account is the one of the profile it runs under
 (``hermes -p <profile> passbolt …``, or the profile whose terminal runs it), read
 the same way as the tools read it. The bundled helper does the Passbolt work and
 writes straight to this command's stdout, so a value goes only to whatever
-captures it. Secrets never go on a command line: ``create`` takes them on stdin.
+captures it. Secrets never go on a command line: ``create`` and ``update`` take
+them on stdin.
 
 Exit codes: 0 ok · 1 error · 2 usage · 5 not configured.
 """
@@ -85,6 +86,25 @@ def build_parser(p: Optional[argparse.ArgumentParser] = None) -> argparse.Argume
     s.add_argument("--json", action="store_true")
     s.add_argument("--retrust", action="store_true", help=argparse.SUPPRESS)
 
+    s = sub.add_parser("update", help="replace a record's password, TOTP, note or custom-field values; "
+                                      "new secrets come on stdin")
+    _ref(s)
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--password-stdin", action="store_true", help="the new password on stdin")
+    g.add_argument("--secrets-stdin", action="store_true",
+                   help='JSON on stdin: {"password": …, "totp": …, "note": …, "custom_fields": {name: value}}')
+    s.add_argument("--generate", action="store_true", help="generate a new password")
+    s.add_argument("--length", type=int)
+    s.add_argument("--note", help="the new note")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--retrust", action="store_true", help=argparse.SUPPRESS)
+
+    s = sub.add_parser("delete", help="delete a record (by id, only if --expect-name matches; cannot be undone)")
+    s.add_argument("--id", required=True)
+    s.add_argument("--expect-name", required=True, metavar="NAME", help="the record's exact current name")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--retrust", action="store_true", help=argparse.SUPPRESS)
+
     s = sub.add_parser("share", help="share a record with a group")
     s.add_argument("--id", required=True)
     s.add_argument("--group", required=True)
@@ -108,7 +128,7 @@ def helper_args(a: argparse.Namespace) -> List[str]:
                        ("--password-stdin", "password_stdin"), ("--secrets-stdin", "secrets_stdin"),
                        ("--generate", "generate"), ("--no-password", "no_password"), ("--length", "length"),
                        ("--share-group", "share_group"), ("--no-share", "no_share"),
-                       ("--share-type", "share_type"), ("--group", "group"), ("--type", "type"),
+                       ("--share-type", "share_type"), ("--group", "group"), ("--expect-name", "expect_name"), ("--type", "type"),
                        ("--offline", "offline"), ("--json", "json"), ("--retrust", "retrust")):
         opt(flag, getattr(a, attr, None))
     return out

@@ -137,6 +137,65 @@ def test_create_validates(helper):
     assert helper.calls == []
 
 
+def test_update_sends_new_secrets_on_stdin_only(helper):
+    helper.replies["update"] = (json.dumps({"id": ID, "updated": ["password", "totp", "note", "custom_field:API key"]}), "")
+    out = call(tools.passbolt_update, id=ID, password="n3w p@ss", totp="JBSWY3DPEHPK3PXP", note="rotated",
+               custom_fields={"API key": "k-2"})
+    c = helper.calls[0]
+    assert c["command"] == "update"
+    assert c["args"] == ["--id", ID, "--json", "--secrets-stdin"]
+    assert stdin_of(helper) == {"password": "n3w p@ss", "totp": "JBSWY3DPEHPK3PXP", "note": "rotated",
+                                "custom_fields": {"API key": "k-2"}}
+    assert out["password"] == "stored" and "n3w p@ss" not in json.dumps(out)
+
+
+def test_update_generates_without_showing_it(helper):
+    helper.replies["update"] = (json.dumps({"id": ID, "updated": ["password"], "generated": True}), "")
+    out = call(tools.passbolt_update, id=ID, generate=True, length=48)
+    args = helper.calls[0]["args"]
+    assert args[args.index("--length") + 1] == "48" and "--generate" in args
+    assert stdin_of(helper) == {}
+    assert "not shown" in out["password"]
+
+
+def test_update_can_clear_the_note(helper):
+    helper.replies["update"] = (json.dumps({"id": ID, "updated": ["note"]}), "")
+    call(tools.passbolt_update, id=ID, note="")
+    assert stdin_of(helper) == {"note": ""}
+
+
+def test_update_validates(helper):
+    assert "error" in call(tools.passbolt_update, id=ID)  # nothing to change
+    assert "error" in call(tools.passbolt_update, name="SMTP", generate=True)  # a UUID is required
+    assert "error" in call(tools.passbolt_update, id="not-a-uuid", generate=True)
+    assert "error" in call(tools.passbolt_update, id=ID, password="p", generate=True)
+    assert "error" in call(tools.passbolt_update, id=ID, custom_fields={"a": {"nested": 1}})
+    assert "error" in call(tools.passbolt_update, id=ID, generate=True, length="long")
+    assert helper.calls == []
+
+
+def test_update_refusal_comes_back_as_a_tool_error(helper):
+    helper.replies["update"] = backend.HelperError("this record (type v5-default) has no place for a TOTP")
+    assert "no place for a TOTP" in call(tools.passbolt_update, id=ID, totp="JBSWY3DPEHPK3PXP")["error"]
+
+
+def test_delete_checks_the_name(helper):
+    helper.replies["delete"] = (json.dumps({"id": ID, "name": "Old relay", "deleted": True}), "")
+    out = call(tools.passbolt_delete, id=ID, name="Old relay")
+    assert helper.calls[0]["command"] == "delete"
+    assert helper.calls[0]["args"] == ["--id", ID, "--expect-name", "Old relay", "--json"]
+    assert out["deleted"] is True
+
+
+def test_delete_validates(helper):
+    assert "error" in call(tools.passbolt_delete, id=ID)  # the name is required
+    assert "error" in call(tools.passbolt_delete, name="Old relay")
+    assert "error" in call(tools.passbolt_delete, id="not-a-uuid", name="Old relay")
+    assert helper.calls == []
+    helper.replies["delete"] = backend.HelperError('refusing to delete: resource is named "A", not "B"')
+    assert "refusing" in call(tools.passbolt_delete, id=ID, name="B")["error"]
+
+
 def test_share_uses_defaults(helper):
     helper.replies["share"] = (json.dumps({"id": ID, "group": "Ops", "type": "owner"}), "")
     out = call(tools.passbolt_share, id=ID)

@@ -19,7 +19,8 @@ def _schema(name: str, description: str, properties: Dict[str, Any], required: L
 LIST_SCHEMA = _schema(
     "passbolt_list",
     "List the Passbolt resources (credentials) shared with this agent's account: id, name, "
-    "username, URI. Metadata only; no secret is decrypted.",
+    "username, URI, type, custom-field names, and has_totp when the record holds a 2FA seed. "
+    "Metadata only; no secret is decrypted. Use passbolt_get for a record's note and full details.",
     {"search": {"type": "string", "description": "Only resources whose name, username or URI contains this text."}},
     [],
 )
@@ -77,6 +78,48 @@ CREATE_SCHEMA = _schema(
         "share_type": {"type": "string", "enum": list(SHARE_TYPES)},
     },
     ["name"],
+)
+
+UPDATE_SCHEMA = _schema(
+    "passbolt_update",
+    "Replace secrets of an EXISTING Passbolt record (e.g. after rotating a credential): a new password "
+    "(given, or generated and never shown), a new TOTP seed, a new note, or custom-field values (a "
+    "field the record lacks is added). Everything not given is kept; nothing is removed. The record "
+    "keeps its type, so a part it has no place for (e.g. a TOTP on a password-only record) is refused: "
+    "then create a new record instead. Returns which parts changed, never their values.",
+    {
+        "id": {"type": "string", "description": "Resource UUID (from passbolt_list)."},
+        "password": {
+            "type": "string",
+            "description": "The new password, only when it was already set elsewhere. Otherwise use generate.",
+        },
+        "generate": {"type": "boolean", "description": "Generate a new password (it is never shown)."},
+        "length": {"type": "integer", "description": "Generated password length, 16-128 (default 32)."},
+        "totp": {
+            "type": "string",
+            "description": "A new 2FA seed: an otpauth://totp/... URI or the base32 secret.",
+        },
+        "note": {"type": "string", "description": "The new note, replacing the old one (stored encrypted)."},
+        "custom_fields": {
+            "type": "object",
+            "description": "{name: new value} (text, number or true/false). An existing field keeps its "
+            "type; a name the record lacks is added.",
+        },
+    },
+    ["id"],
+)
+
+DELETE_SCHEMA = _schema(
+    "passbolt_delete",
+    "Delete a Passbolt record permanently (it cannot be undone; you need owner permission). Give its id "
+    "AND its exact current name: if the name does not match, nothing is deleted. Delete only a record "
+    "a human asked you to delete, or one you replaced with a new record that you have already checked "
+    "works.",
+    {
+        "id": {"type": "string", "description": "Resource UUID (from passbolt_list)."},
+        "name": {"type": "string", "description": "The record's exact current name, as a check."},
+    },
+    ["id", "name"],
 )
 
 SHARE_SCHEMA = _schema(

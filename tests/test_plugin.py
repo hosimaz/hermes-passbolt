@@ -35,10 +35,13 @@ class Ctx(FakeHermes):
 def test_register_and_manifest(tmp_path):
     ctx = Ctx(tmp_path)
     hermes_passbolt.register(ctx)
-    assert set(ctx.tools) == {"passbolt_list", "passbolt_get", "passbolt_status", "passbolt_create", "passbolt_share"}
+    assert set(ctx.tools) == {"passbolt_list", "passbolt_get", "passbolt_status", "passbolt_create", "passbolt_update", "passbolt_delete",
+                              "passbolt_share"}
     for name, kw in ctx.tools.items():
         assert kw["toolset"] == "passbolt" and kw["schema"]["name"] == name
     assert ctx.tools["passbolt_create"]["check_fn"] is tools.write_tools_available
+    assert ctx.tools["passbolt_update"]["check_fn"] is tools.write_tools_available
+    assert ctx.tools["passbolt_delete"]["check_fn"] is tools.write_tools_available
     assert ctx.tools["passbolt_get"]["check_fn"] is tools.read_tools_available
     assert ctx.tools["passbolt_status"]["check_fn"] is tools.status_tools_available
     assert ctx.skills["passbolt"].is_file() and "passbolt" in ctx.cli
@@ -61,6 +64,10 @@ def test_register_and_manifest(tmp_path):
     (["show", "--id", "X", "--retrust"], ["--id", "X", "--retrust"]),
     (["create", "--name", "R", "--username", "u", "--secrets-stdin", "--no-share"],
      ["--name", "R", "--username", "u", "--secrets-stdin", "--no-share"]),
+    (["update", "--id", "X", "--generate", "--length", "40", "--note", "rotated", "--json"],
+     ["--id", "X", "--note", "rotated", "--generate", "--length", "40", "--json"]),
+    (["update", "--name", "R", "--secrets-stdin"], ["--name", "R", "--secrets-stdin"]),
+    (["delete", "--id", "X", "--expect-name", "Old relay", "--json"], ["--id", "X", "--expect-name", "Old relay", "--json"]),
     (["share", "--id", "X", "--group", "Ops", "--type", "read"], ["--id", "X", "--group", "Ops", "--type", "read"]),
     (["status", "--offline", "--json"], ["--offline", "--json"]),
 ])

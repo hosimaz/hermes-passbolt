@@ -3,6 +3,22 @@
 All notable changes. Versions follow [SemVer](https://semver.org): a new tool or
 setting is a minor version, a fix is a patch.
 
+## 2.2.0
+
+- New `passbolt_update` tool and `hermes passbolt update` command: replace the secrets of an existing
+  record (a new password, generated and never shown or given; a TOTP seed; the note; custom-field
+  values, adding a field the record lacks). Before, a rotated credential could only be stored as a
+  second record. New values go to the helper on stdin and are never returned; everything not given is
+  kept, and nothing is removed. A record keeps its Passbolt type, so a part its type has no place for
+  (a TOTP on a password-only record, a note on a TOTP-only one) is refused with a message saying so,
+  never silently dropped. The `read` tools setting leaves it out, like `create` and `share`.
+- New `passbolt_delete` tool and `hermes passbolt delete` command, so a record replaced by a new one
+  (for example to add a TOTP to a password-only record) can be removed. It takes the id and the
+  record's exact current name, and deletes nothing if the name does not match; Passbolt allows it to
+  the record's owners only, and it cannot be undone. The `read` tools setting leaves it out.
+- `passbolt_list` and `hermes passbolt list --json` mark records that hold a TOTP (`has_totp`), read from
+  the record's type, so nothing more is decrypted.
+
 ## 2.1.2
 
 - Licensing only, no behaviour change: `bin/THIRD_PARTY_LICENSES.txt` carries the license texts of

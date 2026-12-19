@@ -1,7 +1,7 @@
 """Passbolt plugin for Hermes Agent: registration.
 
 Gives each Hermes profile its own Passbolt account: agent tools to list, read,
-create and share credentials without their secret values entering the
+create, update, delete and share credentials without their secret values entering the
 conversation, a skill on handling secrets, and ``hermes passbolt …`` for the
 operator and for using a secret in the agent's terminal.
 

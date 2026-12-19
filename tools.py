@@ -10,7 +10,8 @@ logs, so:
   setting): the password, TOTP seed and codes, PIN code and custom-field VALUES.
   The agent uses them in the terminal, where
   ``code=$(hermes passbolt get --id … --field totp)`` keeps the value in a variable;
-* ``passbolt_create`` can generate the password itself and never returns it.
+* ``passbolt_create`` and ``passbolt_update`` can generate the password
+  themselves and never return it; new secret values go to the helper on stdin.
 
 The ``tools`` setting switches the set to ``read`` (list, get, status) or ``off``.
 """
@@ -23,7 +24,8 @@ import shlex
 from typing import Any, Callable, Dict, Tuple
 
 from . import account, backend, env_scrub
-from .schemas import CREATE_SCHEMA, GET_SCHEMA, LIST_SCHEMA, SECRETS, SHARE_SCHEMA, STATUS_SCHEMA
+from .schemas import (CREATE_SCHEMA, DELETE_SCHEMA, GET_SCHEMA, LIST_SCHEMA, SECRETS, SHARE_SCHEMA, STATUS_SCHEMA,
+                      UPDATE_SCHEMA)
 
 logger = logging.getLogger(__name__)
 
@@ -204,13 +206,10 @@ def passbolt_create(args: Dict[str, Any], **_: Any) -> str:
     totp = _str(a, "totp")
     if totp:
         secrets["totp"] = totp
-    custom = a.get("custom_fields")
-    if custom not in (None, {}):
-        if not isinstance(custom, dict) or not all(isinstance(k, str) and k.strip() for k in custom):
-            return _error("custom_fields must be an object of {name: value}")
-        bad = [k for k, v in custom.items() if not isinstance(v, (str, int, float, bool))]
-        if bad:
-            return _error(f"custom field values must be text, numbers or true/false: {', '.join(bad)}")
+    custom, cf_err = _custom_fields(a.get("custom_fields"))
+    if cf_err:
+        return _error(cf_err)
+    if custom:
         secrets["custom_fields"] = custom
 
     cli = ["--name", name, "--json", "--secrets-stdin"]
@@ -245,6 +244,92 @@ def passbolt_create(args: Dict[str, Any], **_: Any) -> str:
         data["password"] = "generated and stored; not shown"
     elif password is not None:
         data["password"] = "stored"
+    return _json(data)
+
+
+def _custom_fields(custom: Any) -> Tuple[Dict[str, Any], str]:
+    """Validate a {name: value} custom-fields argument: (fields, error)."""
+    if custom in (None, {}):
+        return {}, ""
+    if not isinstance(custom, dict) or not all(isinstance(k, str) and k.strip() for k in custom):
+        return {}, "custom_fields must be an object of {name: value}"
+    bad = [k for k, v in custom.items() if not isinstance(v, (str, int, float, bool))]
+    if bad:
+        return {}, f"custom field values must be text, numbers or true/false: {', '.join(bad)}"
+    return custom, ""
+
+
+def passbolt_update(args: Dict[str, Any], **_: Any) -> str:
+    """Replace secrets of an existing record. New values go on stdin and are never returned."""
+    acct, err = _account_or_error()
+    if err:
+        return err
+    a = args or {}
+    rid = _str(a, "id")
+    if not _UUID_RE.match(rid):
+        return _error("id must be a UUID (use passbolt_list to find it)")
+    password = a.get("password")
+    password = None if password in (None, "") else str(password)
+    generate = bool(a.get("generate"))
+    if password is not None and generate:
+        return _error("give a password or generate, not both")
+
+    secrets: Dict[str, Any] = {}
+    if password is not None:
+        secrets["password"] = password
+    totp = _str(a, "totp")
+    if totp:
+        secrets["totp"] = totp
+    if a.get("note") is not None:
+        secrets["note"] = str(a.get("note"))
+    custom, cf_err = _custom_fields(a.get("custom_fields"))
+    if cf_err:
+        return _error(cf_err)
+    if custom:
+        secrets["custom_fields"] = custom
+    if not secrets and not generate:
+        return _error("nothing to update: give password, generate, totp, note or custom_fields")
+
+    cli = ["--id", rid, "--json", "--secrets-stdin"]
+    if generate:
+        length = a.get("length") or 32
+        try:
+            length = int(length)
+        except (TypeError, ValueError):
+            return _error("length must be a number")
+        cli += ["--generate", "--length", str(length)]
+    try:
+        out = backend.run(acct, "update", cli, stdin=json.dumps(secrets))
+        data = json.loads(out.stdout)
+    except (backend.HelperError, account.ConfigError) as exc:
+        return _error(str(exc))
+    except ValueError:
+        return _error("could not parse the helper's output")
+    if generate:
+        data["password"] = "generated and stored; not shown"
+    elif password is not None:
+        data["password"] = "stored"
+    return _json(data)
+
+
+def passbolt_delete(args: Dict[str, Any], **_: Any) -> str:
+    """Delete one record by id, only if its current name is exactly the name given."""
+    acct, err = _account_or_error()
+    if err:
+        return err
+    rid = _str(args, "id")
+    if not _UUID_RE.match(rid):
+        return _error("id must be a UUID (use passbolt_list to find it)")
+    name = (args or {}).get("name")
+    if not isinstance(name, str) or not name:
+        return _error("name is required: the record's exact current name")
+    try:
+        out = backend.run(acct, "delete", ["--id", rid, "--expect-name", name, "--json"])
+        data = json.loads(out.stdout)
+    except (backend.HelperError, account.ConfigError) as exc:
+        return _error(str(exc))
+    except ValueError:
+        return _error("could not parse the helper's output")
     return _json(data)
 
 
@@ -302,5 +387,7 @@ TOOLS: Tuple[Tuple[str, Dict[str, Any], Callable[..., str], Any, str], ...] = (
     ("passbolt_get", GET_SCHEMA, passbolt_get, False, "🔑"),
     ("passbolt_status", STATUS_SCHEMA, passbolt_status, None, "🔐"),
     ("passbolt_create", CREATE_SCHEMA, passbolt_create, True, "🔏"),
+    ("passbolt_update", UPDATE_SCHEMA, passbolt_update, True, "🔄"),
+    ("passbolt_delete", DELETE_SCHEMA, passbolt_delete, True, "🗑️"),
     ("passbolt_share", SHARE_SCHEMA, passbolt_share, True, "🤝"),
 )

@@ -10,6 +10,9 @@
 //	passbolt-get     ONE value of ONE resource, printed alone: password, TOTP
 //	                 code, PIN, a custom field's value, or a plain field
 //	passbolt-create  create a resource (password from stdin or generated)
+//	passbolt-update  replace secrets of a resource (password, TOTP, note,
+//	                 custom-field values) from stdin or generated
+//	passbolt-delete  delete a resource (by id, checked against its name)
 //	passbolt-share   share a resource with a group
 //	passbolt-status  show which account the active profile uses; test the login
 //
@@ -68,6 +71,15 @@ const usage = `passbolt-helper — Passbolt for Hermes Agent (one account per He
         Shared with PASSBOLT_SHARE_GROUP unless --share-group or --no-share says otherwise.
         --secrets-stdin reads {"password": "...", "totp": "otpauth://... or base32",
         "custom_fields": {"name": "value"}} from stdin.
+  passbolt-update (--name NAME | --id UUID)
+                  [--password-stdin | --secrets-stdin] [--generate [--length N]] [--note N] [--json]
+        Replaces secret parts of a record; everything else is kept. --secrets-stdin
+        reads {"password": "...", "totp": "...", "note": "...", "custom_fields":
+        {"name": "value"}}; a custom field not on the record is added. A part the
+        record's type has no place for (e.g. a TOTP on a password-only record) is refused.
+  passbolt-delete --id UUID --expect-name NAME [--json]
+        Deletes the record, only if its current name is exactly NAME. Needs owner
+        permission; cannot be undone.
   passbolt-share  --id UUID --group NAME-OR-UUID [--type read|update|owner] [--json]
   passbolt-status [--offline] [--json]
   passbolt-helper version
@@ -111,6 +123,10 @@ func runCommand(cmd string, args []string) (err error) {
 		err = runShow(args)
 	case "create":
 		err = runCreate(args)
+	case "update":
+		err = runUpdate(args)
+	case "delete":
+		err = runDelete(args)
 	case "share":
 		err = runShare(args)
 	case "status":
@@ -124,7 +140,7 @@ func runCommand(cmd string, args []string) (err error) {
 	return err
 }
 
-var commands = map[string]bool{"show": true, "list": true, "get": true, "create": true, "share": true, "status": true, "version": true}
+var commands = map[string]bool{"show": true, "list": true, "get": true, "create": true, "update": true, "delete": true, "share": true, "status": true, "version": true}
 
 func command() (string, []string) {
 	if c := strings.TrimPrefix(filepath.Base(os.Args[0]), "passbolt-"); commands[c] {
@@ -178,6 +194,7 @@ type entry struct {
 	URI          string   `json:"uri"`
 	Type         string   `json:"type"`
 	FolderID     string   `json:"folder_id,omitempty"`
+	HasTOTP      bool     `json:"has_totp,omitempty"` // from the type; no secret is decrypted
 	CustomFields []string `json:"custom_fields,omitempty"`
 }
 
@@ -233,7 +250,8 @@ func listEntries(ctx context.Context, c *api.Client) ([]entry, error) {
 			failed++
 			continue
 		}
-		e := entry{ID: rec.ID, Name: rec.Name, Username: rec.Username, Type: rec.Type, FolderID: rec.FolderID}
+		e := entry{ID: rec.ID, Name: rec.Name, Username: rec.Username, Type: rec.Type, FolderID: rec.FolderID,
+			HasTOTP: slugHas(rec.Type, "totp")}
 		if len(rec.URIs) > 0 {
 			e.URI = rec.URIs[0]
 		}

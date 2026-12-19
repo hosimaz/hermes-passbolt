@@ -51,7 +51,7 @@ SETTINGS: Dict[str, Dict[str, Any]] = {
     "share_type": {"type": "str", "default": "owner", "choices": list(SHARE_TYPES), "label": "Share permission",
                    "description": "Permission the default group gets on new records."},
     "tools": {"type": "str", "default": "all", "choices": list(TOOL_MODES), "label": "Agent tools",
-              "description": "all: read, create and share; read: read only; off: no tools."},
+              "description": "all: read, create, update, delete and share; read: read only; off: no tools."},
     "reveal_secrets": {"type": "bool", "default": False, "label": "Reveal secrets to tools",
                        "description": "Let passbolt_get return secret values (password, TOTP code, PIN, "
                                       "custom-field values) into the conversation. Off: the agent uses them "

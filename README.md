@@ -1,6 +1,6 @@
 # Passbolt plugin for Hermes Agent
 
-Give your [Hermes](https://github.com/NousResearch/hermes-agent) AI agent its own [Passbolt](https://www.passbolt.com) account. The agent can find credentials shared with it, use them without the secret value ever entering the conversation, store new credentials it creates, and share them with your team. Every Hermes profile gets its **own** Passbolt account, so several agents on one machine never see each other's secrets.
+Give your [Hermes](https://github.com/NousResearch/hermes-agent) AI agent its own [Passbolt](https://www.passbolt.com) account. The agent can find credentials shared with it, use them without the secret value ever entering the conversation, store new credentials it creates, rotate the secrets of existing ones, delete what is obsolete, and share them with your team. Every Hermes profile gets its **own** Passbolt account, so several agents on one machine never see each other's secrets.
 
 > A community plugin, not affiliated with Nous Research or Passbolt.
 
@@ -38,9 +38,11 @@ The right-hand column never enters the conversation unless you allow it (the `re
 
 | Tool | Does |
 |---|---|
-| `passbolt_list` | List the records shared with the agent: id, name, username, URI, type, custom-field names. |
+| `passbolt_list` | List the records shared with the agent: id, name, username, URI, type, custom-field names, and whether it holds a TOTP. |
 | `passbolt_get` | One record without its secrets: description, note, custom-field names, and which secrets it has (password, TOTP, PIN). Tells the agent the terminal command for each secret. |
 | `passbolt_create` | Store a new record: generated (never shown) or given password, TOTP seed, note, description, custom fields. Optionally shared with a group right away. |
+| `passbolt_update` | Replace secrets of an existing record: a new password (generated and never shown, or given), TOTP seed, note or custom-field values (a missing field is added). The rest is kept; nothing is removed. The record keeps its type, so a part it has no place for (a TOTP on a password-only record) is refused. |
+| `passbolt_delete` | Delete a record (owners only; cannot be undone). Takes the id **and** the exact current name, and deletes nothing if the name does not match. |
 | `passbolt_share` | Share a record with a group (read, update or owner). |
 | `passbolt_status` | Which account and server the agent uses; tests the login. |
 
@@ -53,6 +55,9 @@ token=$(hermes passbolt get --id <uuid> --custom "API token") # a custom field's
 hermes passbolt show --id <uuid>                              # the record without secrets
 hermes passbolt list --search github
 printf '%s' "$token" | hermes passbolt create --name "Mail relay" --password-stdin
+hermes passbolt update --id <uuid> --generate                  # rotate: a new generated password
+printf '%s' "$new" | hermes passbolt update --id <uuid> --password-stdin
+hermes passbolt delete --id <uuid> --expect-name "Old mail relay"
 hermes passbolt share --id <uuid> --group Ops
 hermes passbolt status
 ```
@@ -178,7 +183,7 @@ Per profile, under `plugins.entries.passbolt.settings` in that profile's `config
 | `url` | | Server URL, e.g. `https://vault.example.com`. |
 | `share_group` | none | Group that every new record is shared with, by the tool and by `hermes passbolt create` (`--no-share` skips it). If that share fails, the new record is deleted again, so nothing is left stored but unshared. |
 | `share_type` | `owner` | Permission for that group: `read`, `update` or `owner`. |
-| `tools` | `all` | `all`, `read` (list/get/status only) or `off`. |
+| `tools` | `all` | `all`, `read` (list/get/status only: no create, update, delete or share) or `off`. |
 | `reveal_secrets` | `false` | Let `passbolt_get` return secret values (password, TOTP code, PIN, custom-field values) into the conversation. See the next section before turning this on. |
 | `ca_file` | | Absolute path to extra CA certificates (PEM) for a server with a private CA. |
 
@@ -203,7 +208,7 @@ Anything a tool returns becomes part of the conversation: it is sent to the mode
 - **Tools never return secret values**: passwords, TOTP seeds and codes, PIN codes, custom-field values. Asked for one, `passbolt_get` answers with the terminal command to use instead.
 - **What tools do show**: name, username, URIs, description, note, custom-field names and types, and which secrets a record has.
 - **The shell commands read into a variable**: `code=$(hermes passbolt get --id … --field totp)` uses the value without printing it.
-- **`passbolt_create` generates the password itself** and returns only the id. Secrets the agent already holds go in on stdin (`--password-stdin` or `--secrets-stdin` JSON), never as a command-line argument, which every process on the machine could read.
+- **`passbolt_create` and `passbolt_update` generate the password themselves** and return only the id and which parts changed. Secrets the agent already holds go in on stdin (`--password-stdin` or `--secrets-stdin` JSON), never as a command-line argument, which every process on the machine could read.
 - **Names, usernames, URIs, descriptions and notes are marked as untrusted data**, since people write them.
 
 The `reveal_secrets` setting lets `passbolt_get` return secret values. Use it only when the model provider and session storage are acceptable places for those secrets.
