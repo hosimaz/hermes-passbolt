@@ -12,6 +12,7 @@ Modules:
   * ``backend``   — running the bundled ``passbolt-helper`` binary
   * ``cli``       — ``hermes passbolt …``
   * ``env_scrub`` — keeps the secrets out of the agent's shell
+  * ``old_instructions`` — points the agent here when an older skill uses that key
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ try:  # keep the Passbolt secrets out of the agent's shell; never block loading
 except Exception:  # pragma: no cover
     pass
 
-from . import account, cli  # noqa: E402
+from . import account, cli, old_instructions  # noqa: E402
 from .tools import (TOOLS, TOOLSET, read_tools_available, status_tools_available,  # noqa: E402
                     write_tools_available)
 
@@ -36,6 +37,10 @@ SKILL_PATH = PLUGIN_DIR / "skills" / "passbolt" / "SKILL.md"
 
 def register(ctx: Any) -> None:
     account.bind(ctx)
+    try:
+        old_instructions.register(ctx)
+    except Exception:  # a missing note must not cost the tools
+        logger.warning("passbolt: could not register the note for older skills", exc_info=True)
     for name, schema, handler, write, emoji in TOOLS:
         check = status_tools_available if write is None else (write_tools_available if write else
                                                               read_tools_available)
