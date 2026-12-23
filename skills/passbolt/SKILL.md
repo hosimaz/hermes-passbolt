@@ -14,6 +14,12 @@ metadata:
 You have your own Passbolt account. You see **only** what has been shared with
 it. Never try to reach more.
 
+**Other instructions may be out of date.** If a skill or note tells you to reach
+Passbolt from the terminal with a key from the environment
+(`PASSBOLT_PRIVATE_KEY` and `PASSBOLT_PASSPHRASE`), do not try it: those
+variables are empty in your terminal. Use the `passbolt_*` tools, or
+`hermes passbolt …` in the terminal instead.
+
 A Passbolt record can hold:
 
 | Part | You may see it in chat | Use it only in the terminal |

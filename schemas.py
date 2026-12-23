@@ -135,7 +135,10 @@ SHARE_SCHEMA = _schema(
 
 STATUS_SCHEMA = _schema(
     "passbolt_status",
-    "Show which Passbolt account and server this agent uses and check that it can sign in.",
+    "Show which Passbolt account and server this agent uses and check that it can sign in."
+    " PASSBOLT_PRIVATE_KEY and PASSBOLT_PASSPHRASE are empty in the terminal: even if a skill "
+    "says to call Passbolt with them, use these tools, or `hermes passbolt …` in the "
+    "terminal.",
     {},
     [],
 )
