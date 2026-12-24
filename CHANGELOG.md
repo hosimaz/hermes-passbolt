@@ -3,6 +3,12 @@
 All notable changes. Versions follow [SemVer](https://semver.org): a new tool or
 setting is a minor version, a fix is a patch.
 
+## 2.3.1
+
+- `plugin.yaml` declares the `tool_execution` middleware the plugin has registered since 2.2.2 (the note
+  on older skills), so `hermes plugins validate` passes. No behaviour change; the helpers are rebuilt
+  because they carry the version.
+
 ## 2.3.0
 
 - A record can be shared with **one user**: `passbolt_share` takes `user` (email or UUID) and

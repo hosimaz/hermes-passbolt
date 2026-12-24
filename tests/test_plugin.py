@@ -21,12 +21,16 @@ class Ctx(FakeHermes):
     def __init__(self, root):
         super().__init__(root)
         self.tools, self.skills, self.cli = {}, {}, {}
+        self.middleware = []
 
     def register_tool(self, **kw):
         self.tools[kw["name"]] = kw
 
     def register_skill(self, name, path, description=""):
         self.skills[name] = Path(path)
+
+    def register_middleware(self, kind, callback):
+        self.middleware.append(kind)
 
     def register_cli_command(self, **kw):
         self.cli[kw["name"]] = kw
@@ -48,6 +52,7 @@ def test_register_and_manifest(tmp_path):
     assert account._CTX is ctx
 
     manifest = yaml.safe_load((ROOT / "plugin.yaml").read_text())
+    assert ctx.middleware == manifest["provides_middleware"] == ["tool_execution"]
     assert manifest["name"] == "passbolt" and manifest["kind"] == "standalone"
     assert manifest["manifest_version"] == 2 and manifest["requires_hermes"].startswith(">=")
     assert sorted(manifest["provides_tools"]) == sorted(ctx.tools)
