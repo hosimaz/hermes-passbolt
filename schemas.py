@@ -124,11 +124,22 @@ DELETE_SCHEMA = _schema(
 
 SHARE_SCHEMA = _schema(
     "passbolt_share",
-    "Share an existing Passbolt resource with a group. Already shared at that level: no change.",
+    "Share an existing Passbolt resource with ONE user (user) or with a group (group). When asked to "
+    "share with a person, use user, never a group they are in. Already shared at that level: no change. "
+    "Only an owner of the record can share it: if this is refused, tell the human who asked and stop; "
+    "do not try to share it another way.",
     {
         "id": {"type": "string", "description": "Resource UUID."},
-        "group": {"type": "string", "description": "Group name or UUID; default: the share_group setting."},
-        "type": {"type": "string", "enum": list(SHARE_TYPES), "description": "Default: owner."},
+        "user": {"type": "string", "description": "Email or UUID of the one user to share with."},
+        "group": {
+            "type": "string",
+            "description": "Group name or UUID, instead of user; with neither: the share_group setting.",
+        },
+        "type": {
+            "type": "string",
+            "enum": list(SHARE_TYPES),
+            "description": "Default: read for a user; the share_type setting (normally owner) for a group.",
+        },
     },
     ["id"],
 )

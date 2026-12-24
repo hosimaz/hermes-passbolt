@@ -69,11 +69,20 @@ def test_register_and_manifest(tmp_path):
     (["update", "--name", "R", "--secrets-stdin"], ["--name", "R", "--secrets-stdin"]),
     (["delete", "--id", "X", "--expect-name", "Old relay", "--json"], ["--id", "X", "--expect-name", "Old relay", "--json"]),
     (["share", "--id", "X", "--group", "Ops", "--type", "read"], ["--id", "X", "--group", "Ops", "--type", "read"]),
+    (["share", "--id", "X", "--user", "alice@example.com", "--type", "read", "--json"],
+     ["--id", "X", "--user", "alice@example.com", "--type", "read", "--json"]),
+    (["share", "--id", "X"], ["--id", "X"]),
     (["status", "--offline", "--json"], ["--offline", "--json"]),
 ])
 def test_commands_map_to_the_helper(argv, helper):
     ns = cli.build_parser().parse_args(argv)
     assert ns.passbolt_command == argv[0] and cli.helper_args(ns) == helper
+
+
+@pytest.mark.parametrize("target", [["--user", "alice@example.com", "--group", "Ops"], ["--user", ""]])
+def test_share_refuses_two_targets_or_an_empty_user(target):
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["share", "--id", "X", *target])
 
 
 def test_no_secret_flags_exist():

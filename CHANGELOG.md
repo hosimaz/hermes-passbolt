@@ -3,6 +3,18 @@
 All notable changes. Versions follow [SemVer](https://semver.org): a new tool or
 setting is a minor version, a fix is a patch.
 
+## 2.3.0
+
+- A record can be shared with **one user**: `passbolt_share` takes `user` (email or UUID) and
+  `hermes passbolt share` takes `--user`, as an alternative to a group. Before, only a group was
+  possible. The user gets `read` unless `type` says otherwise, and the default share group and its
+  level are never used for a user. An unknown, ambiguous or disabled user is an error and nothing is
+  shared. A user who already has more access keeps it: the share is refused, not lowered.
+- When the agent's account is not an owner of the record, sharing (with a user or a group) now says
+  "You have read access to this record. Only an owner can share it", before anything is sent, instead
+  of Passbolt's raw 403.
+- `hermes passbolt share` without `--user` or `--group` uses the default share group, as the tool does.
+
 ## 2.2.2
 
 - When the agent opens a skill that names one of the plugin's hidden keys, or runs a command that reads

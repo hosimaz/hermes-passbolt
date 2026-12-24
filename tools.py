@@ -340,14 +340,23 @@ def passbolt_share(args: Dict[str, Any], **_: Any) -> str:
     rid = _str(args, "id")
     if not _UUID_RE.match(rid):
         return _error("id must be a UUID")
-    group = _str(args, "group") or acct.share_group
-    if not group:
-        return _error("group is required (no default share_group is set)")
-    share_type = (_str(args, "type") or acct.share_type).lower()
+    user, group = _str(args, "user"), _str(args, "group")
+    if user and group:
+        return _error("give user or group, not both")
+    if (args or {}).get("user") is not None and not user and not group:  # not a request for the default group
+        return _error("user is empty: give the user's email or UUID")
+    if user:  # one person: never the default group, nor its level
+        target, share_type = ["--user", user], _str(args, "type") or "read"
+    else:
+        group = group or acct.share_group
+        if not group:
+            return _error("give user or group (no default share_group is set)")
+        target, share_type = ["--group", group], _str(args, "type") or acct.share_type
+    share_type = share_type.lower()
     if share_type not in account.SHARE_TYPES:
         return _error("type must be read, update or owner")
     try:
-        out = backend.run(acct, "share", ["--id", rid, "--group", group, "--type", share_type, "--json"])
+        out = backend.run(acct, "share", ["--id", rid, *target, "--type", share_type, "--json"])
         data = json.loads(out.stdout)
     except (backend.HelperError, account.ConfigError) as exc:
         return _error(str(exc))

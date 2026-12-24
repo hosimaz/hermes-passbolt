@@ -1,7 +1,7 @@
 name: passbolt
 label: Passbolt
 kind: standalone
-version: 2.2.2
+version: 2.3.0
 manifest_version: 2
 api_version: 1
 requires_hermes: ">=0.22.5"

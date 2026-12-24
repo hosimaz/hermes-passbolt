@@ -1,7 +1,7 @@
 ---
 name: passbolt
 description: Read and store credentials in Passbolt (passwords, TOTP 2FA codes, PINs, notes, custom fields such as API keys) without leaking them. Use whenever a task needs a secret or a 2FA code you do not already have, or produces one that must be kept. You see only what is shared with your own Passbolt account.
-version: 2.1.0
+version: 2.2.0
 platforms: [linux, macos]
 metadata:
   hermes:
@@ -179,9 +179,17 @@ delete it (or to give you owner permission); do not look for another way.
 
 ## Share
 
-`passbolt_share` with `id` and `group` (or the shell `hermes passbolt share --id
-<uuid> --group <name>`). Sharing at a level the group already has changes nothing, so
-a retry is safe.
+- With one person: `passbolt_share` with `id` and `user` (their email), or the shell
+  `hermes passbolt share --id <uuid> --user <email> --type read`. They get `read`
+  unless you were asked for more. Never share with a group to reach one person.
+- With a group: `id` and `group`, or `--group <name>`.
+
+Sharing at a level they already have changes nothing, so a retry is safe. A user
+who already has more access keeps it; only an owner can lower it, in Passbolt.
+
+Only an owner of the record can share it. If you are told "You have read access to
+this record", say so and ask an owner to share it. Do not look for another way: no
+own script, no direct API call, no copy of the secret in a new record or a message.
 
 ## If something fails
 

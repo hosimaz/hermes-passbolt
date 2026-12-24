@@ -30,6 +30,13 @@ EXIT_ERROR, EXIT_USAGE, EXIT_CONFIG = 1, 2, 5
 _FIELDS = ("password", "totp", "pin", "username", "uri", "description", "note", "name")
 
 
+def _not_empty(value: str) -> str:
+    """An empty --user (an unset shell variable) must not fall back to the default group."""
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return value
+
+
 def _ref(s: argparse.ArgumentParser) -> None:
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--id", help="resource UUID")
@@ -105,10 +112,12 @@ def build_parser(p: Optional[argparse.ArgumentParser] = None) -> argparse.Argume
     s.add_argument("--json", action="store_true")
     s.add_argument("--retrust", action="store_true", help=argparse.SUPPRESS)
 
-    s = sub.add_parser("share", help="share a record with a group")
+    s = sub.add_parser("share", help="share a record with one user or a group (owners only)")
     s.add_argument("--id", required=True)
-    s.add_argument("--group", required=True)
-    s.add_argument("--type", choices=account.SHARE_TYPES)
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--user", type=_not_empty, metavar="EMAIL-OR-UUID", help="the one user to share with")
+    g.add_argument("--group", metavar="NAME-OR-UUID", help="default: the share_group setting")
+    s.add_argument("--type", choices=account.SHARE_TYPES, help="default: read for a user, owner for a group")
     s.add_argument("--json", action="store_true")
     s.add_argument("--retrust", action="store_true", help=argparse.SUPPRESS)
     return p
@@ -128,7 +137,8 @@ def helper_args(a: argparse.Namespace) -> List[str]:
                        ("--password-stdin", "password_stdin"), ("--secrets-stdin", "secrets_stdin"),
                        ("--generate", "generate"), ("--no-password", "no_password"), ("--length", "length"),
                        ("--share-group", "share_group"), ("--no-share", "no_share"),
-                       ("--share-type", "share_type"), ("--group", "group"), ("--expect-name", "expect_name"), ("--type", "type"),
+                       ("--share-type", "share_type"), ("--user", "user"), ("--group", "group"),
+                       ("--expect-name", "expect_name"), ("--type", "type"),
                        ("--offline", "offline"), ("--json", "json"), ("--retrust", "retrust")):
         opt(flag, getattr(a, attr, None))
     return out

@@ -13,7 +13,7 @@
 //	passbolt-update  replace secrets of a resource (password, TOTP, note,
 //	                 custom-field values) from stdin or generated
 //	passbolt-delete  delete a resource (by id, checked against its name)
-//	passbolt-share   share a resource with a group
+//	passbolt-share   share a resource with one user or a group
 //	passbolt-status  show which account the active profile uses; test the login
 //
 // The account is the active Hermes profile's, handed over by the plugin (see config.go). Secrets never go
@@ -80,7 +80,11 @@ const usage = `passbolt-helper — Passbolt for Hermes Agent (one account per He
   passbolt-delete --id UUID --expect-name NAME [--json]
         Deletes the record, only if its current name is exactly NAME. Needs owner
         permission; cannot be undone.
-  passbolt-share  --id UUID --group NAME-OR-UUID [--type read|update|owner] [--json]
+  passbolt-share  --id UUID (--user EMAIL-OR-UUID | --group NAME-OR-UUID)
+                  [--type read|update|owner] [--json]
+        --type defaults to read for a user and owner for a group. With neither
+        --user nor --group: PASSBOLT_SHARE_GROUP, at PASSBOLT_SHARE_TYPE. Only an
+        owner of the record can share it. A user's access is never lowered.
   passbolt-status [--offline] [--json]
   passbolt-helper version
 
@@ -594,7 +598,7 @@ func runCreate(args []string) error {
 		return fmt.Errorf("creating the resource: %w", err)
 	}
 	if group != "" {
-		if err := shareWithGroup(ctx, c, id, group, perm); err != nil {
+		if err := shareResource(ctx, c, id, "Group", group, perm); err != nil {
 			// Never leave a credential stored but unshared: undo the create.
 			if delErr := helper.DeleteResource(ctx, c, id); delErr != nil {
 				return fmt.Errorf("%w -- AND the new resource %s could not be deleted: %v", err, id, delErr)
@@ -790,62 +794,206 @@ func readSecret(r io.Reader) (string, error) {
 func runShare(args []string) error {
 	fs := flag.NewFlagSet("passbolt-share", flag.ContinueOnError)
 	id := fs.String("id", "", "resource UUID to share")
-	group := fs.String("group", "", "group name or UUID to share with")
-	pType := fs.String("type", "owner", "permission: read | update | owner")
+	user := fs.String("user", "", "email or UUID of the one user to share with")
+	group := fs.String("group", "", "group name or UUID to share with (default PASSBOLT_SHARE_GROUP)")
+	pType := fs.String("type", "", "permission: read | update | owner (default: read for a user, owner for a group)")
 	asJSON := fs.Bool("json", false, "print JSON")
 	retrust := fs.Bool("retrust", false, "accept a changed server metadata key and re-pin it")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if *id == "" || *group == "" {
-		return usageError{"--id and --group are required"}
+	rid := strings.TrimSpace(*id)
+	if !uuidRE.MatchString(rid) {
+		return usageError{"--id is required and must be a UUID"}
 	}
-	if !uuidRE.MatchString(strings.TrimSpace(*id)) {
-		return usageError{"--id must be a UUID"}
+	// An empty --user must never turn into a share with the default group.
+	userSet := false
+	fs.Visit(func(f *flag.Flag) { userSet = userSet || f.Name == "user" })
+	if userSet && strings.TrimSpace(*user) == "" {
+		return usageError{"--user is empty"}
 	}
-	perm, ok := permTypes[strings.ToLower(*pType)]
-	if !ok {
+	if _, ok := permTypes[strings.ToLower(*pType)]; !ok && *pType != "" {
 		return usageError{fmt.Sprintf("--type must be read, update or owner (got %q)", *pType)}
 	}
-
-	ctx, cancel, c, err := session(*retrust)
+	if userSet && strings.TrimSpace(*group) != "" {
+		return usageError{"give --user or --group, not both"}
+	}
+	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
+	aro, target, level, err := shareTarget(*user, *group, *pType, cfg)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	c, err := login(ctx, cfg, *retrust)
+	if err != nil {
+		return err
+	}
 	defer c.Logout(ctx)
 
-	if err := shareWithGroup(ctx, c, strings.TrimSpace(*id), strings.TrimSpace(*group), perm); err != nil {
+	if err := shareResource(ctx, c, rid, aro, target, permTypes[level]); err != nil {
 		return err
 	}
 	if *asJSON {
-		return printJSON(map[string]any{"id": strings.TrimSpace(*id), "group": *group, "type": strings.ToLower(*pType)})
+		return printJSON(map[string]any{"id": rid, strings.ToLower(aro): target, "type": level})
 	}
 	return nil
 }
 
-// shareWithGroup grants group (name or UUID) permission perm on resourceID.
-// A group that already holds exactly that permission is left alone, so retrying
-// after a partial failure is safe.
-func shareWithGroup(ctx context.Context, c *api.Client, resourceID, group string, perm int) error {
-	gid, err := resolveGroup(ctx, c, group)
+// shareTarget decides whom to share with and at which level. One user gets
+// read unless more is asked for; the default group is used only when neither
+// a user nor a group is given.
+func shareTarget(user, group, level string, cfg *Config) (aro, target, perm string, err error) {
+	user, group, level = strings.TrimSpace(user), strings.TrimSpace(group), strings.ToLower(level)
+	fallback := "owner"
+	switch {
+	case user != "" && group != "":
+		return "", "", "", usageError{"give --user or --group, not both"}
+	case user != "":
+		aro, target, fallback = "User", user, "read"
+	case group != "":
+		aro, target = "Group", group
+	case cfg.ShareGroup != "":
+		aro, target, fallback = "Group", cfg.ShareGroup, cfg.ShareType
+	default:
+		return "", "", "", usageError{"give --user or --group (no default share group is set)"}
+	}
+	if level == "" {
+		level = fallback
+	}
+	return aro, target, level, nil
+}
+
+// shareResource grants a user or group (aro "User" or "Group") permission perm
+// on resourceID. A target that already holds exactly that permission is left
+// alone, so retrying after a partial failure is safe. Everything is checked
+// before the SDK's share, which may re-encrypt the metadata as its first step.
+func shareResource(ctx context.Context, c *api.Client, resourceID, aro, target string, perm int) error {
+	var aroID string
+	var err error
+	if aro == "User" {
+		aroID, err = resolveUser(ctx, c, target)
+	} else {
+		aroID, err = resolveGroup(ctx, c, target)
+	}
 	if err != nil {
 		return err
 	}
+	kind := strings.ToLower(aro)
 	perms, err := c.GetResourcePermissions(ctx, resourceID)
 	if err != nil {
 		return fmt.Errorf("getting the resource's permissions: %w", err)
 	}
 	for _, p := range perms {
-		if p.ARO == "Group" && p.AROForeignKey == gid && p.Type == perm {
-			fmt.Fprintf(os.Stderr, "passbolt: %s is already shared with group %s at that level\n", resourceID, group)
+		if p.ARO != aro || p.AROForeignKey != aroID {
+			continue
+		}
+		if p.Type == perm {
+			fmt.Fprintf(os.Stderr, "passbolt: %s is already shared with %s %s at that level\n", resourceID, kind, target)
 			return nil
 		}
+		if aro == "User" && p.Type > perm {
+			return fmt.Errorf("user %s already has %s access to this record, more than %s; nothing was changed "+
+				"(sharing never lowers a user's access: an owner can do that in Passbolt)", target, permName(p.Type), permName(perm))
+		}
 	}
-	if err := helper.ShareResourceWithUsersAndGroups(ctx, c, resourceID, nil, []string{gid}, perm); err != nil {
-		return fmt.Errorf("sharing with group %s: %w", group, err)
+	own := ownPermission(ctx, c, resourceID)
+	if own != 0 && own < permTypes["owner"] {
+		return notOwnerError(own)
+	}
+	var users, groups []string
+	if aro == "User" {
+		users = []string{aroID}
+	} else {
+		groups = []string{aroID}
+	}
+	if err := helper.ShareResourceWithUsersAndGroups(ctx, c, resourceID, users, groups, perm); err != nil {
+		var ae *api.APIError
+		if own == 0 && errors.As(err, &ae) && ae.StatusCode == 403 {
+			return fmt.Errorf("%w (%v)", notOwnerError(0), err)
+		}
+		return fmt.Errorf("sharing with %s %s: %w", kind, target, err)
 	}
 	return nil
+}
+
+// ownPermission is this account's effective permission on the resource, direct
+// or through a group, or 0 when the server does not say (it then decides).
+func ownPermission(ctx context.Context, c *api.Client, resourceID string) int {
+	rs, err := c.GetResources(ctx, &api.GetResourcesOptions{FilterHasID: []string{resourceID}, ContainPermissions: true})
+	if err != nil {
+		return 0
+	}
+	for _, r := range rs {
+		if strings.EqualFold(r.ID, resourceID) && r.Permission != nil {
+			return r.Permission.Type
+		}
+	}
+	return 0
+}
+
+func notOwnerError(own int) error {
+	const rule = "Only an owner can share it: ask an owner to share it, or to make this account an owner"
+	if own == 0 {
+		return errors.New("Passbolt did not allow this account to share this record. " + rule)
+	}
+	return fmt.Errorf("You have %s access to this record. %s", permName(own), rule)
+}
+
+func permName(perm int) string {
+	for name, p := range permTypes {
+		if p == perm {
+			return name
+		}
+	}
+	return fmt.Sprintf("level %d", perm)
+}
+
+func resolveUser(ctx context.Context, c *api.Client, want string) (string, error) {
+	users, err := c.GetUsers(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("listing users: %w", err)
+	}
+	return pickUser(users, want, c.GetUserID())
+}
+
+// pickUser finds the one user with exactly this email (ignoring case) or UUID.
+func pickUser(users []api.User, want, self string) (string, error) {
+	var found []api.User
+	for _, u := range users {
+		if u.Deleted {
+			continue
+		}
+		if strings.EqualFold(u.ID, want) || strings.EqualFold(u.Username, want) {
+			found = append(found, u)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("no user with the email or id %q is visible to this account; nothing was shared", want)
+	case 1:
+	default:
+		ids := make([]string, len(found))
+		for i, u := range found {
+			ids[i] = u.ID
+		}
+		return "", fmt.Errorf("%d users match %q; nothing was shared. Pass one of these ids instead: %s",
+			len(found), want, strings.Join(ids, ", "))
+	}
+	u := found[0]
+	switch {
+	case self != "" && strings.EqualFold(u.ID, self):
+		return "", fmt.Errorf("%s is this agent's own account; nothing was shared", want)
+	case u.GPGKey == nil: // nothing to encrypt the secret to
+		return "", fmt.Errorf("user %s has not finished setting up their Passbolt account; nothing was shared", want)
+	case u.Disabled != nil && !u.Disabled.IsZero() && u.Disabled.Before(time.Now()):
+		return "", fmt.Errorf("user %s is disabled in Passbolt; nothing was shared", want)
+	}
+	return u.ID, nil
 }
 
 func resolveGroup(ctx context.Context, c *api.Client, want string) (string, error) {

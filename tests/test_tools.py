@@ -203,6 +203,26 @@ def test_share_uses_defaults(helper):
     assert out["shared"] is True
 
 
+def test_share_with_a_user_ignores_the_default_group(helper):
+    hermes().settings["alpha"]["share_type"] = "owner"
+    helper.replies["share"] = (json.dumps({"id": ID, "user": "alice@example.com", "type": "read"}), "")
+    out = call(tools.passbolt_share, id=ID, user="alice@example.com")
+    assert helper.calls[0]["args"] == ["--id", ID, "--user", "alice@example.com", "--type", "read", "--json"]
+    assert out["shared"] is True and "already_shared" not in out
+    helper.replies["share"] = (helper.replies["share"][0], f"passbolt: {ID} is already shared with user alice@example.com at that level")
+    assert call(tools.passbolt_share, id=ID, user="alice@example.com", type="update")["already_shared"] is True
+    assert helper.calls[1]["args"][5] == "update"
+
+
+def test_share_needs_one_clear_target(helper):
+    assert "not both" in call(tools.passbolt_share, id=ID, user="alice@example.com", group="Ops")["error"]
+    assert "empty" in call(tools.passbolt_share, id=ID, user=" ")["error"]
+    assert "error" in call(tools.passbolt_share, id=ID, user="alice@example.com", type="admin")
+    hermes().settings["alpha"]["share_group"] = ""
+    assert "user or group" in call(tools.passbolt_share, id=ID)["error"]
+    assert helper.calls == []
+
+
 def test_helper_errors_come_back_as_tool_errors(helper):
     helper.replies["list"] = backend.HelperError("REFUSING: the server's metadata key CHANGED.")
     assert "CHANGED" in call(tools.passbolt_list)["error"]

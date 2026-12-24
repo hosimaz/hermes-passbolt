@@ -43,7 +43,7 @@ The right-hand column never enters the conversation unless you allow it (the `re
 | `passbolt_create` | Store a new record: generated (never shown) or given password, TOTP seed, note, description, custom fields. Optionally shared with a group right away. |
 | `passbolt_update` | Replace secrets of an existing record: a new password (generated and never shown, or given), TOTP seed, note or custom-field values (a missing field is added). The rest is kept; nothing is removed. The record keeps its type, so a part it has no place for (a TOTP on a password-only record) is refused. |
 | `passbolt_delete` | Delete a record (owners only; cannot be undone). Takes the id **and** the exact current name, and deletes nothing if the name does not match. |
-| `passbolt_share` | Share a record with a group (read, update or owner). |
+| `passbolt_share` | Share a record with one user (by email; `read` unless you say otherwise) or with a group (read, update or owner). Only an owner of the record can share it. A user who already has more access keeps it. |
 | `passbolt_status` | Which account and server the agent uses; tests the login. |
 
 **Shell commands**, for using a secret in the agent's terminal without printing it:
@@ -58,6 +58,7 @@ printf '%s' "$token" | hermes passbolt create --name "Mail relay" --password-std
 hermes passbolt update --id <uuid> --generate                  # rotate: a new generated password
 printf '%s' "$new" | hermes passbolt update --id <uuid> --password-stdin
 hermes passbolt delete --id <uuid> --expect-name "Old mail relay"
+hermes passbolt share --id <uuid> --user alice@example.com --type read
 hermes passbolt share --id <uuid> --group Ops
 hermes passbolt status
 ```
@@ -243,6 +244,8 @@ The pin is per profile and per server, so two agents on two different servers ne
 | `No passbolt-helper build for …` | Your platform has no bundled build. Build one (below) or set `PASSBOLT_HELPER`. |
 | `login to … : …` | Wrong URL, key or passphrase, or the user is disabled. `hermes passbolt status` shows which profile and server are used. |
 | `no resource named "X" is shared with this account` | Not shared with the agent's user. Share it in Passbolt. |
+| `You have read access to this record. Only an owner can share it…` | The agent's user is not an owner of the record. An owner shares it in Passbolt, or makes the agent's user an owner. |
+| `no user with the email or id "X" is visible to this account` | Check the email; it must be the user's full Passbolt username. |
 | `several resources are named "X"` | Use the id instead (`passbolt_list` shows ids). |
 | `no custom field "X"; the record has: …` | Use one of the listed names (matching ignores case). |
 | `custom fields need a Passbolt server using the v5 format` | The server stores records in the older v4 format, which has no custom fields. An administrator can enable encrypted metadata (v5). |
