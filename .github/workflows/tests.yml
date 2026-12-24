@@ -25,6 +25,14 @@ jobs:
 
   helper:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Build provenance for the bundled binaries (Hermes plugin catalog rule 17):
+      # each push to main attests bin/passbolt-helper-* against that commit, so
+      # `gh attestation verify --repo hosimaz/hermes-passbolt --source-digest <sha>`
+      # passes for every pinned commit.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -44,3 +52,12 @@ jobs:
           cp bin/SHA256SUMS /tmp/committed.sums
           scripts/build.sh
           diff /tmp/committed.sums bin/SHA256SUMS
+          git diff --exit-code -- 'bin/passbolt-helper-*' bin/SHA256SUMS
+      # The step above rebuilt the binaries from this commit's source and proved
+      # them byte-identical to the committed ones, so the attestation covers the
+      # exact files a catalog install checks out.
+      - name: attest the bundled binaries
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: bin/passbolt-helper-*
